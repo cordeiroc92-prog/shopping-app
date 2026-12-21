@@ -90,26 +90,27 @@ const libStub = stub("libstub.mjs", `
   export const newGarmentId = () => "g-test";
 `);
 
+const srcUrl = (p) => pathToFileURL(join(ROOT, "src", p)).href;
+
 // lucide-react exports named icons; the Proxy above is a default export, so
 // rewrite that one import into a namespace destructure.
 let patched = source
   .replace(/from "@vercel\/analytics"/, `from "${analytics}"`)
   .replace(/from "\.\/lib\/supabase\.js"/, `from "${supabase}"`)
   .replace(/from "\.\/lib\/(closet|trips|taste|garments)\.js"/g, `from "${libStub}"`)
+  // The pure modules are real code, not stubs: point at the originals, so App
+  // and the assertions below share one instance of each.
+  .replace(/from "\.\/((?:data|engine)\/[\w-]+\.js)"/g, (_m, p) => `from "${srcUrl(p)}"`)
   // [^}]* not [\s\S]*? — the latter starts matching at the FIRST `import {` in
   // the file and swallows every import above this one.
   .replace(/import \{([^}]*)\} from "lucide-react";/, (_m, names) =>
     `import __icons from "${icons}";\nconst {${names}} = __icons;`);
 
-// Expose the internals worth asserting on. App.jsx exports only `App`.
+// Expose the components worth asserting on. App.jsx exports only `App`. The pure
+// functions and data tables are imported from their own modules below.
 patched += `
 export { MatchCard, ShopTheLook, FeedScreen, ShelfScreen, ClosetScreen, TripPlannerScreen,
-         Gateway, SetNewPassword, GarmentDetail,
-         hasRealPrice, buyLinkFor, withAmazonTag, recommendFor, ownedCountFor,
-         scoreAgainstBoard, colorDistance, resolveColour, inferClimate, adapterEssentialFor,
-         essentialShows, CATALOG, SWATCHES, COLOUR_WORD_MAP, CLOSET_COLORS,
-         WARDROBE_ARCHETYPES, STARTER_SUGGESTED, STARTER_OTHER, TABS, C,
-         OCCASIONS, occasionSummary };
+         Gateway, SetNewPassword, GarmentDetail, TABS, C };
 `;
 
 const { transform } = await import("esbuild");
@@ -123,7 +124,15 @@ globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEv
 
 const React = (await import("react")).default;
 const { renderToStaticMarkup } = await import("react-dom/server");
-const A = await import(pathToFileURL(modPath).href);
+const A = {
+  ...(await import(pathToFileURL(modPath).href)),
+  ...(await import(srcUrl("data/catalog.js"))),
+  ...(await import(srcUrl("data/packing-rows.js"))),
+  ...(await import(srcUrl("engine/affiliate.js"))),
+  ...(await import(srcUrl("engine/packing.js"))),
+  ...(await import(srcUrl("engine/wardrobe.js"))),
+  ...(await import(srcUrl("engine/scoring.js"))),
+};
 const render = (Comp, props = {}) => renderToStaticMarkup(React.createElement(Comp, props));
 
 /* ============================================================ 1. AFFILIATE */
