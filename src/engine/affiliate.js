@@ -16,6 +16,25 @@ export function withAmazonTag(url) {
   }
 }
 
+// linkUrl ends up in an href, so a javascript: URL must never count as a link.
+function isWebUrl(url) {
+  return typeof url === "string" && /^https?:\/\//i.test(url);
+}
+
+// A pasted Amazon link can already carry our tag, if it was copied out of FLY.
+// It would then earn, and need a sponsored label. Dropping the tag keeps
+// "links you add yourself earn us nothing" true without exceptions.
+export function withoutAmazonTag(url) {
+  try {
+    const u = new URL(url);
+    if (!/(^|\.)amazon\.[a-z.]+$/i.test(u.hostname) || !u.searchParams.has("tag")) return url;
+    u.searchParams.delete("tag");
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
 // Every product card needs somewhere to click. Live feed products carry a
 // tracked affiliate deep link in `sourceUrl` — that's the one that actually
 // earns commission, so it always wins. Next, an explicit Amazon product link
@@ -33,6 +52,11 @@ export function buyLinkFor(item) {
   //   `exact`   — does it land on the specific product, or on results? Purely a
   //     UI concern (wording, expectations), never a disclosure one.
   if (item && item.sourceUrl) return { url: item.sourceUrl, tracked: true, exact: true };
+  // A product page the user pasted in themselves. It IS the product, so its
+  // price is real; but we earn nothing from it, so it must never be marked
+  // sponsored. Kept in its own field because `sourceUrl` means "affiliate deep
+  // link" everywhere else and would come out tracked.
+  if (item && isWebUrl(item.linkUrl)) return { url: item.linkUrl, tracked: false, exact: true };
   if (item && item.amazonUrl) {
     const url = withAmazonTag(item.amazonUrl);
     // withAmazonTag leaves non-Amazon hosts alone, so confirm the tag actually
@@ -53,4 +77,19 @@ export function buyLinkFor(item) {
 // shows no price at all.
 export function hasRealPrice(item) {
   try { return buyLinkFor(item).exact === true; } catch { return false; }
+}
+
+// The price as its page stated it. With no stated currency the number stands
+// alone: assuming dollars would be inventing half the claim.
+export function formatPrice(price, currency) {
+  if (typeof price !== "number" || !Number.isFinite(price)) return "";
+  if (currency) {
+    try { return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(price); } catch {}
+  }
+  return price.toFixed(2);
+}
+
+// "www.cos.com/en/…" → "cos.com". For pages that don't name their site.
+export function siteFromUrl(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; }
 }

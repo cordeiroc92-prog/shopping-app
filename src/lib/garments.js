@@ -29,6 +29,13 @@ function toGarment(row) {
     climate: row.climate || null,
     colour: row.colour || null,
     createdAt: row.created_at || null,
+    // Only on pieces added by link. Null (every camera garment, and every row
+    // from before migration 005) leaves the garment exactly as it always was.
+    ...(row.source_url ? {
+      linkUrl: row.source_url,
+      price: row.source_price != null ? Number(row.source_price) : null,
+      currency: row.source_currency || null,
+    } : {}),
   };
 }
 
@@ -42,6 +49,14 @@ function toRow(userId, g) {
     category: g.category ?? null,
     climate: g.climate ?? null,
     colour: g.colour ?? null,
+    // Sent only when there's a link. Naming a column the table doesn't have
+    // fails the whole write, so sending these always would break saving camera
+    // photos until migration 005 has been run.
+    ...(g.linkUrl ? {
+      source_url: g.linkUrl,
+      source_price: g.price ?? null,
+      source_currency: g.currency ?? null,
+    } : {}),
   };
 }
 

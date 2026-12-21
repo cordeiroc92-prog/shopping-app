@@ -22,6 +22,27 @@ export function proxied(imageUrl) {
   return IMAGE_PROXY_BASE + encodeURIComponent(trimmed);
 }
 
+// A garment's photo is either base64 from a camera or a retailer's image URL.
+// Only the second goes through the proxy.
+export function garmentPhotoSrc(photo) {
+  return /^https?:\/\//i.test(photo || "") ? proxied(photo) : photo;
+}
+
+// Reads a product page through our own serverless function (api/unfurl.js).
+// Same origin, so unlike the calls below it doesn't use API_BASE.
+export async function unfurlLink(input) {
+  const typed = input.trim();
+  const url = /^[a-z][a-z\d+.-]*:/i.test(typed) ? typed : `https://${typed}`;
+  const failed = "Couldn't read that page. Check the link and try again.";
+  let r, data;
+  try {
+    r = await fetch(`/api/unfurl?url=${encodeURIComponent(url)}`);
+    data = await r.json();
+  } catch { throw new Error(failed); }
+  if (!r.ok) throw new Error(data?.message || failed);
+  return data; // { title, image, price, currency, siteName, url }, nulls where unknown
+}
+
 /* ---------------------------------------------------
    PLACES + WEATHER API
    Both go through our own proxy so the Geoapify key stays server-side.

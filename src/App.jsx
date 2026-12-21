@@ -7,11 +7,11 @@ import { fetchLiked, addLiked, removeLiked, adoptLocalLiked, fetchTaste, pushTas
 import { newGarmentId, fetchGarments, addGarments, updateGarment, deleteGarment, adoptLocalGarments } from "./lib/garments.js";
 import { CATALOG, CLOSET_COLORS } from "./data/catalog.js";
 import { OCCASIONS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER } from "./data/packing-rows.js";
-import { buyLinkFor, hasRealPrice } from "./engine/affiliate.js";
+import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
 import { occasionSummary, evenSplit, adapterEssentialFor, essentialShows, recommendFor } from "./engine/packing.js";
-import { productRefFrom, pieceColor, closetMatchesFor, ownedCountFor } from "./engine/wardrobe.js";
+import { productRefFrom, pieceColor, closetMatchesFor, ownedCountFor, garmentFromLink } from "./engine/wardrobe.js";
 import { scoreAgainstBoard, shopMatchesFor } from "./engine/scoring.js";
-import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetween, prettyDate } from "./engine/api.js";
+import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetween, prettyDate, garmentPhotoSrc, unfurlLink } from "./engine/api.js";
 import {
   Plus, X, Sparkles, ExternalLink,
   Bell, ChevronDown, Check,
@@ -2116,7 +2116,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
                             {chosenPieces.slice(0, 4).map((g) => (
                               <span key={g.id} style={{ width: 26, height: 32, borderRadius: 6, overflow: "hidden", background: C.wash, flexShrink: 0, display: "block" }}>
                                 {g.photo
-                                  ? <img src={g.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                                  ? <GarmentPhoto photo={g.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                                   : <span style={{ display: "block", width: "100%", height: "100%", background: g.colour || C.line }} />}
                               </span>
                             ))}
@@ -2205,7 +2205,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
               >
                 <div style={{ width: 46, height: 58, borderRadius: 9, overflow: "hidden", flexShrink: 0, background: C.wash }}>
                   {g.photo
-                    ? <img src={g.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                    ? <GarmentPhoto photo={g.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                     : <span style={{ display: "block", width: "100%", height: "100%", background: g.colour || C.line }} />}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -2800,7 +2800,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
                   >
                     <span style={{ display: "block", aspectRatio: "4 / 5", background: C.wash }}>
                       {g.photo
-                        ? <img src={g.photo} alt={g.name || ""} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                        ? <GarmentPhoto photo={g.photo} alt={g.name || ""} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                         : <span style={{ display: "block", width: "100%", height: "100%", background: g.colour || C.line }} />}
                     </span>
                     {on && (
@@ -2864,7 +2864,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
                     >
                       <span style={{ display: "block", aspectRatio: "4 / 5", background: C.wash }}>
                         {g.photo
-                          ? <img src={g.photo} alt={g.name || row.label} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                          ? <GarmentPhoto photo={g.photo} alt={g.name || row.label} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                           : <span style={{ display: "block", width: "100%", height: "100%", background: g.colour || C.line }} />}
                       </span>
                       {on && (
@@ -3231,6 +3231,21 @@ async function resizePhotoFile(file) {
   return canvas.toDataURL("image/jpeg", PHOTO_QUALITY);
 }
 
+// Draws a garment's photo wherever it came from. Camera photos are base64 and
+// can't fail; link photos are fetched through the image proxy and can, so a
+// broken one falls back to a plain tile instead of the browser's torn-page icon.
+function GarmentPhoto({ photo, alt, style }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div role={alt ? "img" : undefined} aria-label={alt || undefined} style={{ ...style, minHeight: "100%", display: "grid", placeItems: "center", background: C.wash, color: C.muted }}>
+        <ShoppingBag size={18} />
+      </div>
+    );
+  }
+  return <img src={garmentPhotoSrc(photo)} alt={alt} onError={() => setFailed(true)} style={style} />;
+}
+
 /* ---------------------------------------------------
    SCREEN: CLOSET
    A wardrobe, not a packing checklist. One card per real garment, photo-led,
@@ -3247,6 +3262,7 @@ function ClosetScreen({ garments, onAdd, onUpdate, onRemove, query = "", onGoTo,
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("all");
   const [open, setOpen] = useState(null); // garment being edited
+  const [addingLink, setAddingLink] = useState(false);
 
   const q = query.trim().toLowerCase();
   const visible = useMemo(() => {
@@ -3300,14 +3316,19 @@ function ClosetScreen({ garments, onAdd, onUpdate, onRemove, query = "", onGoTo,
           {uncategorised > 0 && (
             <span style={{ ...CHIP, color: C.accent, borderColor: C.line }}>{uncategorised} to sort</span>
           )}
-          <button
-            className="focus-ring"
-            disabled={busy}
-            onClick={() => fileRef.current && fileRef.current.click()}
-            style={{ ...CHIP, cursor: busy ? "wait" : "pointer", background: C.ink, color: C.canvas, borderColor: C.ink, marginLeft: "auto", opacity: busy ? 0.7 : 1 }}
-          >
-            <Plus size={12} /> {busy ? "Adding…" : "Add photos"}
-          </button>
+          <span style={{ display: "flex", gap: 8, marginLeft: "auto" }}>
+            <button
+              className="focus-ring"
+              disabled={busy}
+              onClick={() => fileRef.current && fileRef.current.click()}
+              style={{ ...CHIP, cursor: busy ? "wait" : "pointer", background: C.ink, color: C.canvas, borderColor: C.ink, opacity: busy ? 0.7 : 1 }}
+            >
+              <Plus size={12} /> {busy ? "Adding…" : "Add photos"}
+            </button>
+            <button className="focus-ring" onClick={() => setAddingLink(true)} style={{ ...CHIP, cursor: "pointer" }}>
+              <Plus size={12} /> Add by link
+            </button>
+          </span>
         </div>
       </header>
 
@@ -3368,7 +3389,7 @@ function ClosetScreen({ garments, onAdd, onUpdate, onRemove, query = "", onGoTo,
               >
                 <div style={{ aspectRatio: "3 / 4", background: C.canvas, overflow: "hidden" }}>
                   {g.photo ? (
-                    <img src={g.photo} alt={g.name || g.category || "Garment"} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                    <GarmentPhoto photo={g.photo} alt={g.name || g.category || "Garment"} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                   ) : (
                     <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: C.muted, fontFamily: F.sans, fontSize: 11 }}>No photo</div>
                   )}
@@ -3393,6 +3414,13 @@ function ClosetScreen({ garments, onAdd, onUpdate, onRemove, query = "", onGoTo,
         </>
       )}
 
+      {addingLink && (
+        <AddByLink
+          onClose={() => setAddingLink(false)}
+          onSave={(g) => { onAdd([g]); setAddingLink(false); }}
+        />
+      )}
+
       {open && (
         <GarmentDetail
           garment={open}
@@ -3401,6 +3429,105 @@ function ClosetScreen({ garments, onAdd, onUpdate, onRemove, query = "", onGoTo,
           onRemove={(id) => { onRemove(id); setOpen(null); }}
         />
       )}
+    </div>
+  );
+}
+
+// Paste a product link, see what the page says about itself, confirm. Nothing
+// is saved until the user has looked at it: shops mislabel their own pages, and
+// this ends up in someone's wardrobe.
+function AddByLink({ onClose, onSave }) {
+  const [link, setLink] = useState("");
+  const [page, setPage] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const look = async (e) => {
+    e.preventDefault();
+    if (!link.trim() || loading) return;
+    setLoading(true);
+    setError("");
+    try {
+      const found = await unfurlLink(link);
+      if (!found.title && !found.image) throw new Error("That page doesn't say what it's selling. Try the product's own page.");
+      setPage(found);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const facts = page && [
+    page.price != null ? formatPrice(page.price, page.currency) : "No price found on the page",
+    page.siteName || siteFromUrl(page.url),
+  ].filter(Boolean).join(" · ");
+  const primary = { display: "block", width: "100%", textAlign: "center", background: C.ink, color: C.canvas, border: 0, fontFamily: F.sans, fontSize: 14, fontWeight: 600, padding: 16, borderRadius: 14 };
+
+  return (
+    <div className="fly-sheet" role="dialog" aria-label="Add by link" style={{ zIndex: 60, background: C.canvas }}>
+      {/* Own background: on desktop the sheet's scrim paints over the sheet's. */}
+      <div style={{ flex: "1 0 auto", display: "flex", flexDirection: "column", background: C.canvas }}>
+        <div style={{ padding: "16px 18px 0" }}>
+          <button
+            className="focus-ring"
+            onClick={onClose}
+            aria-label="Close"
+            style={{ width: 34, height: 34, borderRadius: "50%", background: C.wash, border: 0, display: "grid", placeItems: "center", cursor: "pointer" }}
+          >
+            <ArrowLeft size={17} />
+          </button>
+          <h2 style={{ fontFamily: F.disp, fontWeight: 700, fontSize: 26, letterSpacing: "-0.02em", lineHeight: 1.1, margin: "18px 0 6px" }}>Add by link</h2>
+        </div>
+
+        {page ? (
+          <>
+            <div style={{ padding: "10px 18px 18px", flex: 1 }}>
+              <div style={{ width: 180, aspectRatio: "3 / 4", background: C.wash, borderRadius: 14, overflow: "hidden", marginBottom: 14 }}>
+                {page.image ? (
+                  <GarmentPhoto photo={page.image} alt={page.title || "Product"} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                ) : (
+                  <div style={{ height: "100%", display: "grid", placeItems: "center", color: C.muted, fontFamily: F.sans, fontSize: 11 }}>No photo</div>
+                )}
+              </div>
+              <div style={{ fontFamily: F.sans, fontSize: 16, fontWeight: 600, lineHeight: 1.35, color: C.ink }}>{page.title || "Untitled"}</div>
+              <div style={{ fontFamily: F.sans, fontSize: 13.5, color: C.muted, marginTop: 4 }}>{facts}</div>
+            </div>
+            <div style={{ padding: `14px 18px calc(14px + env(safe-area-inset-bottom))`, borderTop: `1px solid ${C.line}`, background: C.canvas, position: "sticky", bottom: 0 }}>
+              <button className="focus-ring" onClick={() => onSave(garmentFromLink(newGarmentId(), page))} style={{ ...primary, cursor: "pointer" }}>
+                Add to closet
+              </button>
+              <button className="focus-ring" onClick={() => setPage(null)} style={{ ...TEXT_LINK, display: "block", margin: "12px auto 0", cursor: "pointer", textDecoration: "underline" }}>
+                Use a different link
+              </button>
+            </div>
+          </>
+        ) : (
+          <form onSubmit={look} style={{ padding: "0 18px 18px" }}>
+            <label htmlFor="fly-link" style={{ display: "block", fontFamily: F.sans, fontSize: 14, color: C.muted, lineHeight: 1.5, marginBottom: 12 }}>
+              Paste the page of something you own. We'll read its name, photo and price.
+            </label>
+            <input
+              id="fly-link"
+              autoFocus
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={link}
+              onChange={(e) => setLink(e.target.value)}
+              placeholder="https://"
+              className="focus-ring"
+              style={{ width: "100%", boxSizing: "border-box", padding: "10px 0", border: "none", borderBottom: `1px solid ${C.ink}`, borderRadius: 0, background: "transparent", fontFamily: F.sans, fontSize: 16, color: C.ink, outline: "none" }}
+            />
+            <p role="status" style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.accent, margin: "10px 0 0", minHeight: 19 }}>{error}</p>
+            <button type="submit" className="focus-ring" disabled={loading || !link.trim()} style={{ ...primary, marginTop: 10, cursor: loading ? "wait" : "pointer", opacity: loading || !link.trim() ? 0.5 : 1 }}>
+              {loading ? "Reading the page…" : "Find it"}
+            </button>
+          </form>
+        )}
+      </div>
     </div>
   );
 }
@@ -3416,6 +3543,9 @@ function GarmentDetail({ garment, onClose, onSave, onRemove }) {
   // packing engine gets what it needs without asking three questions.
   const archetype = WARDROBE_ARCHETYPES.find((a) => a.kind === kind) || null;
 
+  // Only pieces added by link have somewhere to go back to.
+  const source = garment.linkUrl ? buyLinkFor(garment) : null;
+
   const save = () => onSave({
     ...garment,
     name: name.trim(),
@@ -3428,7 +3558,7 @@ function GarmentDetail({ garment, onClose, onSave, onRemove }) {
     <div className="fly-sheet" style={{ zIndex: 60, background: C.canvas }}>
       <div style={{ position: "relative", background: C.wash, flexShrink: 0 }}>
         {garment.photo ? (
-          <img src={garment.photo} alt="" style={{ width: "100%", maxHeight: 380, objectFit: "contain", display: "block" }} />
+          <GarmentPhoto photo={garment.photo} alt="" style={{ width: "100%", maxHeight: 380, objectFit: "contain", display: "block" }} />
         ) : (
           <div style={{ height: 220, display: "grid", placeItems: "center", color: C.muted }}>No photo</div>
         )}
@@ -3443,6 +3573,22 @@ function GarmentDetail({ garment, onClose, onSave, onRemove }) {
       </div>
 
       <div style={{ padding: "18px 18px 0", flex: 1 }}>
+        {source && source.exact && (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 22, fontFamily: F.sans, fontSize: 13.5, color: C.muted }}>
+            {garment.price != null && hasRealPrice(garment) && (
+              <span><span style={{ color: C.ink, fontWeight: 600 }}>{formatPrice(garment.price, garment.currency)}</span> when you added it</span>
+            )}
+            <a
+              href={source.url}
+              target="_blank"
+              rel={source.tracked ? "noopener noreferrer sponsored" : "noopener noreferrer"}
+              className="focus-ring"
+              style={{ display: "inline-flex", alignItems: "center", gap: 5, color: C.ink }}
+            >
+              View on {siteFromUrl(source.url)} <ExternalLink size={12} />
+            </a>
+          </div>
+        )}
         <label style={{ display: "block", fontFamily: F.sans, fontSize: 11, fontWeight: 600, letterSpacing: "0.12em", textTransform: "uppercase", color: C.muted, marginBottom: 6 }}>
           Name <span style={{ textTransform: "none", letterSpacing: 0, fontWeight: 500 }}>(optional)</span>
         </label>
@@ -5031,7 +5177,7 @@ export default function App() {
     if (cloudCloset) {
       addGarments(userId, made).catch((err) => {
         console.warn("[FLY] garment add failed", err);
-        setToast("Couldn't save those photos — check your connection.");
+        setToast("Couldn't save that to your closet — check your connection.");
         setTimeout(() => setToast(null), 3600);
       });
     }

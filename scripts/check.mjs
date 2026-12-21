@@ -132,6 +132,7 @@ const A = {
   ...(await import(srcUrl("engine/packing.js"))),
   ...(await import(srcUrl("engine/wardrobe.js"))),
   ...(await import(srcUrl("engine/scoring.js"))),
+  ...(await import(srcUrl("engine/api.js"))),
 };
 const render = (Comp, props = {}) => renderToStaticMarkup(React.createElement(Comp, props));
 
@@ -757,6 +758,162 @@ check("no server-only key material in src/", () => {
 check("the preview sign-in bypass is still host-gated", () => {
   ok(/shopfeellikeyou\.com/.test(source) && /previewBypass/.test(source),
     "previewBypass must stay pinned to the production hostname");
+});
+
+/* ========================================================= 7. ADD BY LINK */
+
+group("Add by link — reading strangers' pages, and links that earn nothing");
+
+const { parseProduct, parsePrice, isPublicAddress, assertAllowedUrl, fetchPage, default: unfurlHandler } =
+  await import(pathToFileURL(join(ROOT, "api", "unfurl.js")).href);
+const ld = (o) => `<script type="application/ld+json">${JSON.stringify(o)}</script>`;
+const PAGE = "https://shop.example/p/1";
+
+check("unfurl reads the price from JSON-LD, ahead of meta tags", () => {
+  const r = parseProduct(`<head><title>Tank | Shop</title><meta property="og:title" content="Buy Tank">
+    <meta property="og:site_name" content="Shop &amp; Co"><meta property="product:price:amount" content="99">
+    ${ld({ "@graph": [{ "@type": "BreadcrumbList" }, { "@type": "Product", name: "Ribbed tank", image: ["/a.jpg"],
+      offers: { "@type": "Offer", price: "24.50", priceCurrency: "GBP" } }] })}</head>`, PAGE);
+  eq(r, { title: "Ribbed tank", image: "https://shop.example/a.jpg", price: 24.5, currency: "GBP", siteName: "Shop & Co", url: PAGE });
+});
+check("unfurl falls back to Open Graph, then <title>, then null", () => {
+  const og = parseProduct(`<meta content="Coat" property="og:title"><meta property="product:price:amount" content="1,299.00"><meta property="product:price:currency" content="usd">`, PAGE);
+  eq([og.title, og.price, og.currency], ["Coat", 1299, "USD"]);
+  eq(parseProduct("<title>Just a page</title>", PAGE),
+    { title: "Just a page", image: null, price: null, currency: null, siteName: null, url: PAGE });
+});
+check("unfurl never guesses a price", () => {
+  const price = (offers) => parseProduct(ld({ "@type": "Product", name: "X", offers }), PAGE).price;
+  eq(price({ "@type": "AggregateOffer", lowPrice: 10, highPrice: 40 }), null, "a price range");
+  eq(price([{ price: 10 }, { price: 12 }]), null, "variants at different prices");
+  eq(price([{ price: 10 }, { price: "10.00" }]), 10, "variants that agree");
+  eq(price({ price: 0 }), null, "a zero placeholder");
+  eq(parsePrice("1.299"), null, "1299 or 1.30? unknowable");
+  const two = parseProduct(ld([{ "@type": "Product", name: "A", offers: { price: 1 } }, { "@type": "Product", name: "B", offers: { price: 2 } }]), PAGE);
+  eq(two.price, null, "two products, neither known to be this page's");
+});
+check("private, loopback and link-local addresses are rejected", () => {
+  const bad = ["127.0.0.1", "127.9.9.9", "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254",
+    "0.0.0.0", "100.64.0.1", "::1", "::", "fc00::1", "fd12::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:a00:1", "64:ff9b::7f00:1", "2002:7f00:1::", "nonsense"];
+  eq(bad.filter(isPublicAddress), [], "addresses wrongly treated as public");
+  eq(["8.8.8.8", "172.32.0.1", "2606:4700::1111"].filter((a) => !isPublicAddress(a)), [], "public addresses wrongly blocked");
+  return `${bad.length} addresses`;
+});
+check("odd spellings of a private address, and non-web schemes, are rejected", () => {
+  // Node does no DNS lookup for a literal IP, so these must fail at the URL.
+  for (const u of ["http://127.1/", "http://2130706433/", "http://0x7f000001/", "http://[::1]/", "http://[::ffff:127.0.0.1]/",
+    "file:///etc/passwd", "ftp://example.com/", "javascript:alert(1)", "http://user:pw@example.com/", "http://example.com:22/"]) {
+    let refused = false;
+    try { assertAllowedUrl(u); } catch { refused = true; }
+    ok(refused, `${u} was allowed`);
+  }
+});
+
+// The real fetch path, against a real server. Only this test's policy allows
+// 127.0.0.1; every other private address is still refused, which is what lets
+// a redirect to one be tested.
+const { createServer } = await import("node:http");
+const { gzipSync } = await import("node:zlib");
+const page = `<title>ok</title>`;
+const site = createServer((req, res) => {
+  const go = (to) => { res.writeHead(302, { location: to }); res.end(); };
+  const html = (body, extra = {}) => { res.writeHead(200, { "content-type": "text/html", ...extra }); res.end(body); };
+  const hop = /^\/hop(\d)/.exec(req.url);
+  if (hop) return Number(hop[1]) ? go(`/hop${hop[1] - 1}`) : html(page);
+  if (req.url === "/to-metadata") return go("http://169.254.169.254/latest/meta-data/");
+  if (req.url === "/to-file") return go("file:///etc/passwd");
+  if (req.url === "/json") { res.writeHead(200, { "content-type": "application/json" }); return res.end("{}"); }
+  if (req.url === "/bomb") return html(gzipSync(Buffer.alloc(20 * 1024 * 1024, "a")), { "content-encoding": "gzip" });
+  if (req.url === "/hang") return; // never answers
+  html(page);
+});
+await new Promise((r) => site.listen(0, "127.0.0.1", r));
+const origin = `http://127.0.0.1:${site.address().port}`;
+const policy = { addressOk: (a) => a === "127.0.0.1" || isPublicAddress(a), portOk: () => true };
+const tryFetch = (url, opts) => fetchPage(url, opts).then((r) => r, (e) => ({ code: e.code }));
+const got = {
+  hop3: await tryFetch(`${origin}/hop3`, { policy }), hop4: await tryFetch(`${origin}/hop4`, { policy }),
+  metadata: await tryFetch(`${origin}/to-metadata`, { policy }), file: await tryFetch(`${origin}/to-file`, { policy }),
+  json: await tryFetch(`${origin}/json`, { policy }), bomb: await tryFetch(`${origin}/bomb`, { policy }),
+  hang: await tryFetch(`${origin}/hang`, { policy, timeoutMs: 200 }),
+  // Default policy, by NAME: this is the DNS guard, not the literal-IP one.
+  localhost: await tryFetch("http://localhost/"),
+};
+const viaHandler = await new Promise((resolve) => {
+  const res = { setHeader() {}, end(body) { resolve({ status: this.statusCode, ...JSON.parse(body) }); } };
+  unfurlHandler({ method: "GET", url: "/api/unfurl?url=" + encodeURIComponent(origin) }, res);
+});
+site.closeAllConnections();
+site.close();
+
+check("a redirect to a private address is refused, not followed", () => {
+  eq([got.metadata.code, got.file.code], ["blocked", "bad_url"], "redirect targets");
+});
+check("a hostname that resolves to a private address is refused", () => eq(got.localhost.code, "blocked"));
+check("the live endpoint uses the strict policy", () => eq([viaHandler.status, viaHandler.error], [400, "blocked"]));
+check("three redirects are followed and a fourth isn't", () => {
+  ok(got.hop3.html === page, "a page three redirects away should load");
+  eq(got.hop4.code, "redirects");
+});
+check("size, time and content-type limits hold", () => {
+  eq(got.bomb.html?.length, 2 * 1024 * 1024, "characters kept from a 20MB page sent as a small gzip");
+  eq(got.hang.code, "timeout");
+  eq(got.json.code, "not_html");
+});
+
+const linkGarment = A.garmentFromLink("g-link", {
+  title: "Ribbed tank", image: "https://cdn.shop.example/a.jpg", price: 24.5, currency: "GBP", siteName: "Shop", url: PAGE });
+const cameraGarment = { id: "g-cam", photo: "data:image/jpeg;base64,AAAA", name: "", kind: null, category: null, climate: null, colour: null };
+
+check("a link you added is exact but NOT tracked", () => {
+  eq(A.buyLinkFor(linkGarment), { url: PAGE, tracked: false, exact: true });
+  eq(A.hasRealPrice(linkGarment), true, "hasRealPrice");
+});
+check("its real price shows, and it is never marked sponsored", () => {
+  const html = render(A.GarmentDetail, { garment: linkGarment });
+  ok(html.includes("£24.50"), "the real price is missing");
+  ok(html.includes(`href="${PAGE}"`), "no link back to the product page");
+  ok(/rel="noopener noreferrer"/.test(html), "missing noopener noreferrer");
+  ok(!/sponsored/.test(html), "rel=sponsored on a link that earns nothing");
+});
+check("a pasted Amazon link can't quietly earn", () => {
+  const g = A.garmentFromLink("a", { url: "https://www.amazon.com/dp/B01?tag=feellikeyou-20&th=1" });
+  eq(A.buyLinkFor(g), { url: "https://www.amazon.com/dp/B01?th=1", tracked: false, exact: true });
+});
+check("a javascript: link never becomes an href", () => {
+  const bad = { ...linkGarment, linkUrl: "javascript:alert(1)" };
+  eq(A.hasRealPrice(bad), false, "hasRealPrice");
+  ok(!/javascript:/.test(render(A.GarmentDetail, { garment: bad })), "javascript: URL rendered");
+});
+check("an unknown currency is not shown as dollars", () => eq(A.formatPrice(24.5, null), "24.50"));
+check("link photos go through the proxy and camera photos don't", () => {
+  const html = render(A.ClosetScreen, { garments: [linkGarment, cameraGarment] });
+  ok(html.includes(`src="${A.proxied(linkGarment.photo)}"`), "link photo is not proxied");
+  ok(!html.includes(`src="${linkGarment.photo}"`), "the browser would hit the retailer directly");
+  ok(html.includes(`src="${cameraGarment.photo}"`), "camera photo src changed");
+});
+
+// The real persistence module, with only the Supabase client replaced.
+const garmentsDb = stub("garmentsdb.mjs", `
+  export const sent = []; export const rows = [];
+  const q = { select: () => q, eq: () => q, order: async () => ({ data: rows }), insert: async (r) => { sent.push(...r); return {}; } };
+  export const supabase = { from: () => q };`);
+const lib = await import(stub("garments.mjs",
+  readFileSync(join(ROOT, "src", "lib", "garments.js"), "utf8").replace(/from "\.\/supabase\.js"/, `from "${garmentsDb}"`)));
+const db = await import(garmentsDb);
+await lib.addGarments("u1", [cameraGarment, linkGarment]);
+db.rows.push({ ...db.sent[0], source_url: null, source_price: null, source_currency: null }, db.sent[1]);
+const [cameraBack, linkBack] = await lib.fetchGarments("u1");
+
+check("a camera garment is stored exactly as before", () => {
+  // Naming a missing column fails the whole insert, so these keys must not be
+  // sent for camera photos or they'd stop saving until migration 005 is run.
+  eq(Object.keys(db.sent[0]), ["id", "user_id", "photo", "name", "kind", "category", "climate", "colour"], "columns sent");
+  eq(Object.keys(cameraBack), ["id", "photo", "name", "kind", "category", "climate", "colour", "createdAt"], "fields read back");
+  ok(!/<a /.test(render(A.GarmentDetail, { garment: cameraBack })), "a camera garment gained a source link");
+});
+check("a link garment survives the round trip", () => {
+  eq([linkBack.linkUrl, linkBack.price, linkBack.currency, linkBack.photo], [PAGE, 24.5, "GBP", linkGarment.photo]);
 });
 
 /* ------------------------------------------------------------------ report */

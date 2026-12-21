@@ -148,6 +148,7 @@ const snapshots = [
   ["ShopTheLook",                 A.ShopTheLook,       { item: deepItem, liked: [] }],
   ["ShopTheLook-search",          A.ShopTheLook,       { item: searchItem, liked }],
   ["GarmentDetail",               A.GarmentDetail,     { garment: garments[0] }],
+  ["GarmentDetail-link",          A.GarmentDetail,     { garment: { id: "g4", name: "Ribbed tank", photo: "https://cdn.shop.example/a.jpg", linkUrl: "https://shop.example/p/1", price: 24.5, currency: "GBP" } }],
   ["Gateway",                     A.Gateway,           { onEnter: noop }],
   ["SetNewPassword",              A.SetNewPassword,    { onDone: noop }],
   ["MatchCard",                   A.MatchCard,         { item: searchItem, factors: [{ detail: "matches 2 pieces on your board", weight: 1.6 }], index: 0 }],

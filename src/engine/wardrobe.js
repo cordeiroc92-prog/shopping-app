@@ -1,4 +1,5 @@
 import { CLOSET_COLORS } from "../data/catalog.js";
+import { withoutAmazonTag } from "./affiliate.js";
 
 // A closet piece is an archetype ("Jeans") by default, but it can optionally be
 // linked to a real product so the closet shows an actual photo and a buy link
@@ -17,6 +18,20 @@ export function productRefFrom(item) {
     kind: item.kind || null,
     imageUrl: item.imageUrl || null,
     sourceUrl: item.sourceUrl || null,
+  };
+}
+
+// A garment built from what /api/unfurl read off a product page. Same shape as
+// a photographed one plus where it came from. `photo` holds the REMOTE image
+// URL, not base64. Kind and category start empty, like a camera photo's: the
+// page's own wording isn't reliable enough to tell a trip what you own.
+export function garmentFromLink(id, page) {
+  return {
+    id, photo: page.image || null, name: page.title || "",
+    kind: null, category: null, climate: null, colour: null,
+    linkUrl: withoutAmazonTag(page.url),
+    price: page.price ?? null,
+    currency: page.currency ?? null,
   };
 }
 
