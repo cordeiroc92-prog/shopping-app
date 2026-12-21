@@ -98,14 +98,18 @@
     /* Sheets stop being full-bleed phone sheets and become centred panels.
        Centred with top/bottom insets and auto margins rather than a transform,
        because a transform would make the sheet the containing block for the
-       fixed-position scrim below and the scrim would collapse onto it. */
+       fixed-position click shield below and it would collapse onto the sheet.
+       The dimming is a huge box-shadow spread, which only ever paints outside
+       the sheet. It can&#x27;t be a background on ::before: the sheet is its own
+       stacking context, so even at z-index -1 that paints over the sheet&#x27;s own
+       background and greys it out. ::before stays, with no colour, to stop
+       clicks reaching the page behind, which a shadow doesn&#x27;t do. */
     .fly-sheet {
       max-width: 560px; top: 6vh; bottom: 6vh;
-      border-radius: 18px; box-shadow: 0 24px 70px rgba(23, 21, 18, 0.28);
+      border-radius: 18px; box-shadow: 0 24px 70px rgba(23, 21, 18, 0.28), 0 0 0 100vmax rgba(33, 29, 24, 0.45);
     }
     .fly-sheet::before {
       content: &quot;&quot;; position: fixed; inset: 0; z-index: -1;
-      background: rgba(33, 29, 24, 0.45);
     }
   }
   @media (prefers-reduced-motion: reduce) {

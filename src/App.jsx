@@ -415,14 +415,18 @@ const GLOBAL_STYLES = `
     /* Sheets stop being full-bleed phone sheets and become centred panels.
        Centred with top/bottom insets and auto margins rather than a transform,
        because a transform would make the sheet the containing block for the
-       fixed-position scrim below and the scrim would collapse onto it. */
+       fixed-position click shield below and it would collapse onto the sheet.
+       The dimming is a huge box-shadow spread, which only ever paints outside
+       the sheet. It can't be a background on ::before: the sheet is its own
+       stacking context, so even at z-index -1 that paints over the sheet's own
+       background and greys it out. ::before stays, with no colour, to stop
+       clicks reaching the page behind, which a shadow doesn't do. */
     .fly-sheet {
       max-width: 560px; top: 6vh; bottom: 6vh;
-      border-radius: 18px; box-shadow: 0 24px 70px rgba(23, 21, 18, 0.28);
+      border-radius: 18px; box-shadow: 0 24px 70px rgba(23, 21, 18, 0.28), 0 0 0 100vmax rgba(33, 29, 24, 0.45);
     }
     .fly-sheet::before {
       content: ""; position: fixed; inset: 0; z-index: -1;
-      background: rgba(33, 29, 24, 0.45);
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -3466,68 +3470,65 @@ function AddByLink({ onClose, onSave }) {
 
   return (
     <div className="fly-sheet" role="dialog" aria-label="Add by link" style={{ zIndex: 60, background: C.canvas }}>
-      {/* Own background: on desktop the sheet's scrim paints over the sheet's. */}
-      <div style={{ flex: "1 0 auto", display: "flex", flexDirection: "column", background: C.canvas }}>
-        <div style={{ padding: "16px 18px 0" }}>
-          <button
-            className="focus-ring"
-            onClick={onClose}
-            aria-label="Close"
-            style={{ width: 34, height: 34, borderRadius: "50%", background: C.wash, border: 0, display: "grid", placeItems: "center", cursor: "pointer" }}
-          >
-            <ArrowLeft size={17} />
-          </button>
-          <h2 style={{ fontFamily: F.disp, fontWeight: 700, fontSize: 26, letterSpacing: "-0.02em", lineHeight: 1.1, margin: "18px 0 6px" }}>Add by link</h2>
-        </div>
-
-        {page ? (
-          <>
-            <div style={{ padding: "10px 18px 18px", flex: 1 }}>
-              <div style={{ width: 180, aspectRatio: "3 / 4", background: C.wash, borderRadius: 14, overflow: "hidden", marginBottom: 14 }}>
-                {page.image ? (
-                  <GarmentPhoto photo={page.image} alt={page.title || "Product"} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-                ) : (
-                  <div style={{ height: "100%", display: "grid", placeItems: "center", color: C.muted, fontFamily: F.sans, fontSize: 11 }}>No photo</div>
-                )}
-              </div>
-              <div style={{ fontFamily: F.sans, fontSize: 16, fontWeight: 600, lineHeight: 1.35, color: C.ink }}>{page.title || "Untitled"}</div>
-              <div style={{ fontFamily: F.sans, fontSize: 13.5, color: C.muted, marginTop: 4 }}>{facts}</div>
-            </div>
-            <div style={{ padding: `14px 18px calc(14px + env(safe-area-inset-bottom))`, borderTop: `1px solid ${C.line}`, background: C.canvas, position: "sticky", bottom: 0 }}>
-              <button className="focus-ring" onClick={() => onSave(garmentFromLink(newGarmentId(), page))} style={{ ...primary, cursor: "pointer" }}>
-                Add to closet
-              </button>
-              <button className="focus-ring" onClick={() => setPage(null)} style={{ ...TEXT_LINK, display: "block", margin: "12px auto 0", cursor: "pointer", textDecoration: "underline" }}>
-                Use a different link
-              </button>
-            </div>
-          </>
-        ) : (
-          <form onSubmit={look} style={{ padding: "0 18px 18px" }}>
-            <label htmlFor="fly-link" style={{ display: "block", fontFamily: F.sans, fontSize: 14, color: C.muted, lineHeight: 1.5, marginBottom: 12 }}>
-              Paste the page of something you own. We'll read its name, photo and price.
-            </label>
-            <input
-              id="fly-link"
-              autoFocus
-              type="text"
-              inputMode="url"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              value={link}
-              onChange={(e) => setLink(e.target.value)}
-              placeholder="https://"
-              className="focus-ring"
-              style={{ width: "100%", boxSizing: "border-box", padding: "10px 0", border: "none", borderBottom: `1px solid ${C.ink}`, borderRadius: 0, background: "transparent", fontFamily: F.sans, fontSize: 16, color: C.ink, outline: "none" }}
-            />
-            <p role="status" style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.accent, margin: "10px 0 0", minHeight: 19 }}>{error}</p>
-            <button type="submit" className="focus-ring" disabled={loading || !link.trim()} style={{ ...primary, marginTop: 10, cursor: loading ? "wait" : "pointer", opacity: loading || !link.trim() ? 0.5 : 1 }}>
-              {loading ? "Reading the page…" : "Find it"}
-            </button>
-          </form>
-        )}
+      <div style={{ padding: "16px 18px 0" }}>
+        <button
+          className="focus-ring"
+          onClick={onClose}
+          aria-label="Close"
+          style={{ width: 34, height: 34, borderRadius: "50%", background: C.wash, border: 0, display: "grid", placeItems: "center", cursor: "pointer" }}
+        >
+          <ArrowLeft size={17} />
+        </button>
+        <h2 style={{ fontFamily: F.disp, fontWeight: 700, fontSize: 26, letterSpacing: "-0.02em", lineHeight: 1.1, margin: "18px 0 6px" }}>Add by link</h2>
       </div>
+
+      {page ? (
+        <>
+          <div style={{ padding: "10px 18px 18px", flex: 1 }}>
+            <div style={{ width: 180, aspectRatio: "3 / 4", background: C.wash, borderRadius: 14, overflow: "hidden", marginBottom: 14 }}>
+              {page.image ? (
+                <GarmentPhoto photo={page.image} alt={page.title || "Product"} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+              ) : (
+                <div style={{ height: "100%", display: "grid", placeItems: "center", color: C.muted, fontFamily: F.sans, fontSize: 11 }}>No photo</div>
+              )}
+            </div>
+            <div style={{ fontFamily: F.sans, fontSize: 16, fontWeight: 600, lineHeight: 1.35, color: C.ink }}>{page.title || "Untitled"}</div>
+            <div style={{ fontFamily: F.sans, fontSize: 13.5, color: C.muted, marginTop: 4 }}>{facts}</div>
+          </div>
+          <div style={{ padding: `14px 18px calc(14px + env(safe-area-inset-bottom))`, borderTop: `1px solid ${C.line}`, background: C.canvas, position: "sticky", bottom: 0 }}>
+            <button className="focus-ring" onClick={() => onSave(garmentFromLink(newGarmentId(), page))} style={{ ...primary, cursor: "pointer" }}>
+              Add to closet
+            </button>
+            <button className="focus-ring" onClick={() => setPage(null)} style={{ ...TEXT_LINK, display: "block", margin: "12px auto 0", cursor: "pointer", textDecoration: "underline" }}>
+              Use a different link
+            </button>
+          </div>
+        </>
+      ) : (
+        <form onSubmit={look} style={{ padding: "0 18px 18px" }}>
+          <label htmlFor="fly-link" style={{ display: "block", fontFamily: F.sans, fontSize: 14, color: C.muted, lineHeight: 1.5, marginBottom: 12 }}>
+            Paste the page of something you own. We'll read its name, photo and price.
+          </label>
+          <input
+            id="fly-link"
+            autoFocus
+            type="text"
+            inputMode="url"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+            placeholder="https://"
+            className="focus-ring"
+            style={{ width: "100%", boxSizing: "border-box", padding: "10px 0", border: "none", borderBottom: `1px solid ${C.ink}`, borderRadius: 0, background: "transparent", fontFamily: F.sans, fontSize: 16, color: C.ink, outline: "none" }}
+          />
+          <p role="status" style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.accent, margin: "10px 0 0", minHeight: 19 }}>{error}</p>
+          <button type="submit" className="focus-ring" disabled={loading || !link.trim()} style={{ ...primary, marginTop: 10, cursor: loading ? "wait" : "pointer", opacity: loading || !link.trim() ? 0.5 : 1 }}>
+            {loading ? "Reading the page…" : "Find it"}
+          </button>
+        </form>
+      )}
     </div>
   );
 }
