@@ -2,15 +2,13 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 // DEV SERVER ONLY. Vercel serves api/*.js in production; plain Vite doesn't, and
-// answers /api/unfurl with index.html, so "Add by link" would fail locally.
+// answers /api/* with index.html, so "Add by link" would fail locally.
 const devApi = {
   name: "fly-dev-api",
   apply: "serve",
   configureServer(server) {
-    server.middlewares.use("/api/unfurl", async (req, res) => {
-      const { default: handler } = await import("./api/unfurl.js");
-      handler(req, res);
-    });
+    server.middlewares.use("/api/unfurl", async (req, res) => (await import("./api/unfurl.js")).default(req, res));
+    server.middlewares.use("/api/image", async (req, res) => (await import("./api/image.js")).default(req, res));
   },
 };
 

@@ -3232,7 +3232,7 @@ async function resizePhotoFile(file) {
 }
 
 // Draws a garment's photo wherever it came from. Camera photos are base64 and
-// can't fail; link photos are fetched through the image proxy and can, so a
+// can't fail; link photos are fetched through api/image.js and can, so a
 // broken one falls back to a plain tile instead of the browser's torn-page icon.
 function GarmentPhoto({ photo, alt, style }) {
   const [failed, setFailed] = useState(false);

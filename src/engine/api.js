@@ -23,9 +23,10 @@ export function proxied(imageUrl) {
 }
 
 // A garment's photo is either base64 from a camera or a retailer's image URL.
-// Only the second goes through the proxy.
+// The second goes through api/image.js, not proxied(): that proxy only accepts
+// retailers on its own list, and a pasted link can be from anywhere.
 export function garmentPhotoSrc(photo) {
-  return /^https?:\/\//i.test(photo || "") ? proxied(photo) : photo;
+  return /^https?:\/\//i.test(photo || "") ? `/api/image?url=${encodeURIComponent(photo)}` : photo;
 }
 
 // Reads a product page through our own serverless function (api/unfurl.js).

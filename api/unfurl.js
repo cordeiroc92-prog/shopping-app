@@ -5,174 +5,12 @@
  * about itself. Anything not found is null. A price is never guessed: if the
  * page states several different prices, the answer is null, not the first one.
  *
- * SECURITY: this fetches URLs chosen by strangers, from inside our hosting
- * network. Every hop is checked in two places:
- *   - assertAllowedUrl(): scheme, port, credentials, and literal IP addresses
- *     (Node skips DNS lookup for those, so the lookup guard never sees them)
- *   - guardedLookup(): runs as the socket's own DNS lookup, so the address
- *     that was checked IS the address connected to. Resolving first and then
- *     calling fetch() would resolve twice, and a hostile DNS server can answer
- *     differently the second time.
- * Don't replace this with fetch().
+ * Fetching goes through _fetch.js, which holds the SSRF protection.
  */
 
-import http from "node:http";
-import https from "node:https";
-import dns from "node:dns";
-import net from "node:net";
-import zlib from "node:zlib";
+import { guardedFetch, serveUrl, sendJson } from "./_fetch.js";
 
-const TIMEOUT_MS = 5000; // the whole request, redirects included
-const MAX_REDIRECTS = 3;
-const MAX_BYTES = 2 * 1024 * 1024;
-const MAX_URL_LENGTH = 2048;
-
-export class UnfurlError extends Error {
-  constructor(status, code, message) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
-
-/* --------------------------------------------------------- address policy */
-
-const blocked4 = new net.BlockList();
-for (const [addr, bits] of [
-  ["0.0.0.0", 8],       // "this network" — 0.0.0.0 reaches localhost on Linux
-  ["10.0.0.0", 8],
-  ["100.64.0.0", 10],   // carrier-grade NAT, used inside cloud networks
-  ["127.0.0.0", 8],
-  ["169.254.0.0", 16],  // link-local, including cloud metadata
-  ["172.16.0.0", 12],
-  ["192.0.0.0", 24],
-  ["192.0.2.0", 24],
-  ["192.168.0.0", 16],
-  ["198.18.0.0", 15],
-  ["198.51.100.0", 24],
-  ["203.0.113.0", 24],
-  ["224.0.0.0", 4],     // multicast
-  ["240.0.0.0", 4],     // reserved, broadcast
-]) blocked4.addSubnet(addr, bits, "ipv4");
-
-// IPv6 is an allowlist: only global unicast is public. That excludes ::1,
-// fc00::/7, fe80::/10, multicast, and the IPv4-mapped and NAT64 forms that
-// would otherwise smuggle a private IPv4 address past the list above.
-const global6 = new net.BlockList();
-global6.addSubnet("2000::", 3, "ipv6");
-const blocked6 = new net.BlockList();
-blocked6.addSubnet("2001::", 23, "ipv6");    // Teredo and other special use
-blocked6.addSubnet("2001:db8::", 32, "ipv6"); // documentation
-blocked6.addSubnet("2002::", 16, "ipv6");    // 6to4, embeds an IPv4 address
-
-export function isPublicAddress(address) {
-  const family = net.isIP(address);
-  if (family === 4) return !blocked4.check(address, "ipv4");
-  if (family === 6) return global6.check(address, "ipv6") && !blocked6.check(address, "ipv6");
-  return false;
-}
-
-// The handler always uses this. It is a parameter only so the checks can run
-// the real fetch path against a server on localhost.
-const PUBLIC_WEB = {
-  addressOk: isPublicAddress,
-  portOk: (port) => port === "", // URL drops the default port for the scheme
-};
-
-const refuse = () => new UnfurlError(400, "blocked", "That address can't be used.");
-
-export function assertAllowedUrl(raw, base, policy = PUBLIC_WEB) {
-  let u;
-  try { u = new URL(raw, base); } catch { throw new UnfurlError(400, "bad_url", "That doesn't look like a link."); }
-  if (u.protocol !== "https:" && u.protocol !== "http:") {
-    throw new UnfurlError(400, "bad_url", "Only http and https links work.");
-  }
-  if (u.username || u.password || !policy.portOk(u.port)) throw refuse();
-  const host = u.hostname.replace(/^\[|\]$/g, "");
-  if (net.isIP(host) && !policy.addressOk(host)) throw refuse();
-  return u;
-}
-
-function guardedLookup(policy) {
-  return (hostname, options, cb) => {
-    dns.lookup(hostname, { family: options.family || 0, all: true }, (err, addresses) => {
-      if (err) return cb(new UnfurlError(502, "unreachable", "Couldn't find that site."));
-      // One private answer among public ones is an attack, not a typo.
-      if (addresses.length === 0 || !addresses.every((a) => policy.addressOk(a.address))) return cb(refuse());
-      if (options.all) return cb(null, addresses);
-      cb(null, addresses[0].address, addresses[0].family);
-    });
-  };
-}
-
-/* ------------------------------------------------------------------ fetch */
-
-const DECODERS = {
-  gzip: zlib.createGunzip, "x-gzip": zlib.createGunzip,
-  deflate: zlib.createInflate, br: zlib.createBrotliDecompress,
-};
-
-function requestOnce(u, policy, signal) {
-  return new Promise((resolve, reject) => {
-    const req = (u.protocol === "https:" ? https : http).request(u, {
-      method: "GET",
-      agent: false, // never reuse a socket that a different check approved
-      lookup: guardedLookup(policy),
-      signal,
-      headers: {
-        "user-agent": "Mozilla/5.0 (compatible; LinkPreview/1.0)",
-        accept: "text/html",
-        "accept-language": "en",
-        "accept-encoding": "gzip, br",
-      },
-    });
-    req.on("error", reject);
-    req.on("response", (res) => {
-      const { statusCode: status, headers } = res;
-      if (status >= 300 && status < 400 && headers.location) {
-        res.destroy();
-        return resolve({ redirect: headers.location });
-      }
-      if (status < 200 || status >= 300) {
-        res.destroy();
-        return reject(new UnfurlError(502, "refused", "That site wouldn't let us read the page."));
-      }
-      const type = String(headers["content-type"] || "");
-      if (type.split(";")[0].trim().toLowerCase() !== "text/html") {
-        res.destroy();
-        return reject(new UnfurlError(415, "not_html", "That link isn't a web page."));
-      }
-
-      const makeDecoder = DECODERS[String(headers["content-encoding"] || "").trim().toLowerCase()];
-      const body = makeDecoder ? res.pipe(makeDecoder()) : res;
-      const chunks = [];
-      let size = 0;
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        res.destroy();
-        resolve({ html: decode(Buffer.concat(chunks), type) });
-      };
-      // Counted AFTER decompression, so a small gzip bomb can't expand past
-      // the limit. At the limit we stop and parse what we have: the metadata
-      // is at the top of the page.
-      body.on("data", (chunk) => {
-        if (done) return;
-        const room = MAX_BYTES - size;
-        chunks.push(chunk.length > room ? chunk.subarray(0, room) : chunk);
-        size += chunk.length;
-        if (size >= MAX_BYTES) finish();
-      });
-      body.on("end", finish);
-      const fail = (err) => { if (!done) { done = true; res.destroy(); reject(err); } };
-      body.on("error", fail);
-      res.on("error", fail);
-      res.on("aborted", () => fail(new UnfurlError(502, "unreachable", "Couldn't reach that page.")));
-    });
-    req.end();
-  });
-}
+export { isPublicAddress, assertAllowedUrl } from "./_fetch.js";
 
 function decode(buffer, contentType) {
   const charset =
@@ -182,33 +20,14 @@ function decode(buffer, contentType) {
   try { return new TextDecoder(charset).decode(buffer); } catch { return new TextDecoder().decode(buffer); }
 }
 
-export async function fetchPage(raw, { policy = PUBLIC_WEB, timeoutMs = TIMEOUT_MS } = {}) {
-  const abort = new AbortController();
-  let timer;
-  // Raced, not just aborted: a hung DNS lookup doesn't respond to the signal.
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new UnfurlError(504, "timeout", "That page took too long to answer."));
-      abort.abort();
-    }, timeoutMs);
+// Past 2MB we parse what we have: the metadata is at the top of the page.
+export async function fetchPage(raw, opts = {}) {
+  const { body, type, url } = await guardedFetch(raw, {
+    accept: "text/html", typeOk: (t) => t === "text/html",
+    typeError: ["not_html", "That link isn't a web page."],
+    maxBytes: 2 * 1024 * 1024, onLimit: "truncate", timeoutMs: 5000, ...opts,
   });
-  const run = async () => {
-    let u = assertAllowedUrl(raw, undefined, policy);
-    for (let hop = 0; ; hop++) {
-      const r = await requestOnce(u, policy, abort.signal);
-      if (r.html !== undefined) return { html: r.html, url: u.href };
-      if (hop >= MAX_REDIRECTS) throw new UnfurlError(502, "redirects", "That link redirects too many times.");
-      u = assertAllowedUrl(r.redirect, u, policy);
-    }
-  };
-  try {
-    return await Promise.race([run(), timeout]);
-  } catch (err) {
-    if (err instanceof UnfurlError) throw err;
-    throw new UnfurlError(502, "unreachable", "Couldn't reach that page.");
-  } finally {
-    clearTimeout(timer);
-  }
+  return { html: decode(body, type), url };
 }
 
 /* ------------------------------------------------------------------ parse */
@@ -392,26 +211,9 @@ export function parseProduct(rawHtml, url) {
 
 /* ---------------------------------------------------------------- handler */
 
-// Plain Node req/res, so Vercel and the Vite dev server can both run it.
-export default async function handler(req, res) {
-  const send = (status, body) => {
-    res.statusCode = status;
-    res.setHeader("content-type", "application/json; charset=utf-8");
-    res.setHeader("cache-control", "no-store");
-    res.end(JSON.stringify(body));
-  };
-  if (req.method !== "GET") {
-    res.setHeader("allow", "GET");
-    return send(405, { error: "method", message: "GET only." });
-  }
-  try {
-    const target = new URL(req.url, "http://localhost").searchParams.get("url")?.trim();
-    if (!target || target.length > MAX_URL_LENGTH) throw new UnfurlError(400, "bad_url", "Paste a product link.");
+export default function handler(req, res) {
+  return serveUrl(req, res, async (target) => {
     const page = await fetchPage(target);
-    send(200, parseProduct(page.html, page.url));
-  } catch (err) {
-    if (err instanceof UnfurlError) return send(err.status, { error: err.code, message: err.message });
-    console.error("[unfurl]", err);
-    send(500, { error: "failed", message: "Couldn't read that page." });
-  }
+    sendJson(res, 200, parseProduct(page.html, page.url));
+  });
 }

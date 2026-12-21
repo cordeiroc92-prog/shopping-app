@@ -813,6 +813,8 @@ check("odd spellings of a private address, and non-web schemes, are rejected", (
 // 127.0.0.1; every other private address is still refused, which is what lets
 // a redirect to one be tested.
 const { createServer } = await import("node:http");
+const { fetchImage, default: imageHandler } = await import(pathToFileURL(join(ROOT, "api", "image.js")).href);
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const { gzipSync } = await import("node:zlib");
 const page = `<title>ok</title>`;
 const site = createServer((req, res) => {
@@ -825,6 +827,11 @@ const site = createServer((req, res) => {
   if (req.url === "/json") { res.writeHead(200, { "content-type": "application/json" }); return res.end("{}"); }
   if (req.url === "/bomb") return html(gzipSync(Buffer.alloc(20 * 1024 * 1024, "a")), { "content-encoding": "gzip" });
   if (req.url === "/hang") return; // never answers
+  const img = (type, body) => { res.writeHead(200, { "content-type": type }); res.end(body); };
+  if (req.url === "/png") return img("application/octet-stream", PNG);
+  if (req.url === "/svg") return img("image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`);
+  if (req.url === "/lying") return img("image/png", "<html><script>alert(1)</script></html>");
+  if (req.url === "/huge") return img("image/png", Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)]));
   html(page);
 });
 await new Promise((r) => site.listen(0, "127.0.0.1", r));
@@ -839,6 +846,16 @@ const got = {
   // Default policy, by NAME: this is the DNS guard, not the literal-IP one.
   localhost: await tryFetch("http://localhost/"),
 };
+const tryImage = (path, opts) => fetchImage(origin + path, { policy, ...opts }).then((r) => r, (e) => ({ code: e.code }));
+const img = {
+  png: await tryImage("/png"), svg: await tryImage("/svg"), lying: await tryImage("/lying"),
+  html: await tryImage("/"), huge: await tryImage("/huge"), metadata: await tryImage("/to-metadata"),
+};
+const callImage = (headers) => new Promise((resolve) => {
+  const res = { setHeader() {}, end(body) { resolve({ status: this.statusCode, ...JSON.parse(body) }); } };
+  imageHandler({ method: "GET", headers, url: "/api/image?url=" + encodeURIComponent(origin + "/png") }, res);
+});
+const imageStrict = await callImage({}), imageCrossSite = await callImage({ "sec-fetch-site": "cross-site" });
 const viaHandler = await new Promise((resolve) => {
   const res = { setHeader() {}, end(body) { resolve({ status: this.statusCode, ...JSON.parse(body) }); } };
   unfurlHandler({ method: "GET", url: "/api/unfurl?url=" + encodeURIComponent(origin) }, res);
@@ -859,6 +876,17 @@ check("size, time and content-type limits hold", () => {
   eq(got.bomb.html?.length, 2 * 1024 * 1024, "characters kept from a 20MB page sent as a small gzip");
   eq(got.hang.code, "timeout");
   eq(got.json.code, "not_html");
+});
+
+check("the image endpoint returns real photos only, typed by their bytes", () => {
+  // Served from our domain: an SVG or a disguised HTML page would run as us.
+  eq([img.png.type, img.png.body?.equals(PNG)], ["image/png", true], "a real PNG with a vague label");
+  eq([img.svg.code, img.lying.code, img.html.code], ["not_image", "not_image", "not_image"], "SVG, HTML labelled PNG, HTML");
+  eq(img.huge.code, "too_big");
+});
+check("the image endpoint has the same address protection", () => {
+  eq([img.metadata.code, imageStrict.error], ["blocked", "blocked"], "redirect to metadata, and the live handler's policy");
+  eq([imageCrossSite.status, imageCrossSite.message], [403, "Not available here."], "embedding from another site");
 });
 
 const linkGarment = A.garmentFromLink("g-link", {
@@ -886,9 +914,9 @@ check("a javascript: link never becomes an href", () => {
   ok(!/javascript:/.test(render(A.GarmentDetail, { garment: bad })), "javascript: URL rendered");
 });
 check("an unknown currency is not shown as dollars", () => eq(A.formatPrice(24.5, null), "24.50"));
-check("link photos go through the proxy and camera photos don't", () => {
+check("link photos go through /api/image and camera photos don't", () => {
   const html = render(A.ClosetScreen, { garments: [linkGarment, cameraGarment] });
-  ok(html.includes(`src="${A.proxied(linkGarment.photo)}"`), "link photo is not proxied");
+  ok(html.includes(`src="/api/image?url=${encodeURIComponent(linkGarment.photo)}"`), "link photo skips our image endpoint");
   ok(!html.includes(`src="${linkGarment.photo}"`), "the browser would hit the retailer directly");
   ok(html.includes(`src="${cameraGarment.photo}"`), "camera photo src changed");
 });
