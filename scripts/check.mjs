@@ -19,7 +19,7 @@
  * Run: npm run check        Exit code 0 = green, 1 = something regressed.
  */
 
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -739,7 +739,11 @@ check("no server-only key material in src/", () => {
   // Comments are stripped first: lib/supabase.js legitimately contains a
   // comment WARNING about service_role, and flagging the warning about the
   // thing is how a security check trains you to ignore it.
-  const files = ["App.jsx", "main.jsx", "lib/supabase.js", "lib/closet.js", "lib/trips.js", "lib/taste.js", "lib/garments.js"];
+  const files = ["App.jsx", "main.jsx", "lib/supabase.js", "lib/closet.js", "lib/trips.js", "lib/taste.js", "lib/garments.js",
+    // Listed from disk, so a module added here later is scanned without anyone
+    // remembering to add it.
+    ...["data", "engine"].flatMap((d) =>
+      readdirSync(join(ROOT, "src", d)).filter((f) => /\.jsx?$/.test(f)).map((f) => `${d}/${f}`))];
   for (const f of files) {
     const code = readFileSync(join(ROOT, "src", f), "utf8")
       .replace(/\/\*[\s\S]*?\*\//g, "")
