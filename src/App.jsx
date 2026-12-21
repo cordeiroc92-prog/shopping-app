@@ -10,14 +10,14 @@ import { OCCASIONS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARD
 import { buyLinkFor, hasRealPrice } from "./engine/affiliate.js";
 import { occasionSummary, evenSplit, adapterEssentialFor, essentialShows, recommendFor } from "./engine/packing.js";
 import { productRefFrom, pieceColor, closetMatchesFor, ownedCountFor } from "./engine/wardrobe.js";
-import { scoreAgainstBoard, shopMatchesFor, findSimilar } from "./engine/scoring.js";
+import { scoreAgainstBoard, shopMatchesFor } from "./engine/scoring.js";
 import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetween, prettyDate } from "./engine/api.js";
 import {
-  Plus, X, Sparkles, Tag, ExternalLink,
-  Bell, Store, ChevronDown, Check, BellOff,
+  Plus, X, Sparkles, ExternalLink,
+  Bell, ChevronDown, Check,
   Cloud, CloudRain, Sun, CloudSun, MapPin, Luggage, ChevronRight, ShoppingBag,
-  Heart, ArrowLeft, HelpCircle, Plane, Library, Search,
-  Star, RotateCcw, Compass, Lock, Globe,
+  Heart, ArrowLeft, Plane, Search,
+  RotateCcw, Compass, Lock, Globe,
 } from "lucide-react";
 
 /* ---------------------------------------------------
@@ -109,38 +109,6 @@ const TEXT_LINK = {
 // out so it lands inside the forecast window rather than seasonal averages.
 const DEMO_START = addDays(toISO(new Date()), 10);
 const DEMO_END = addDays(DEMO_START, 14);
-
-const STARTER_COUNTRIES = [
-  { id: "c-it", name: "Italy", label: "Italy", countryCode: "it", lat: 42.6384261, lon: 12.674297, nights: 15 },
-];
-
-const STARTER_LEGS = [
-  { id: "rome1", city: "Rome", label: "Rome, Italy", country: "Italy", lat: 41.8933203, lon: 12.4829321, nights: 3, coastal: false },
-  { id: "florence", city: "Florence", label: "Florence, Italy", country: "Italy", lat: 43.7698712, lon: 11.2555757, nights: 2, coastal: false },
-  { id: "sorrento", city: "Sorrento", label: "Sorrento, Italy", country: "Italy", lat: 40.6263237, lon: 14.3757922, nights: 5, coastal: true },
-  { id: "positano", city: "Positano", label: "Positano, Italy", country: "Italy", lat: 40.6280928, lon: 14.4849778, nights: 4, coastal: true },
-];
-
-const STARTER_TRACKED = [
-  { id: 1, title: "Brushed wool overshirt", store: "Toast", history: [195, 195, 189, 175, 175, 132], tag: "outerwear", droppedAt: "2 hours ago", threshold: 150 },
-  { id: 2, title: "Suede desert boot", store: "Clarks", history: [145, 145, 140, 130, 130, 130], tag: "footwear", droppedAt: "yesterday", threshold: 140 },
-  { id: 3, title: "Waffle-knit crewneck", store: "Arket", history: [72, 72, 72, 68, 68, 68], tag: "knitwear", droppedAt: null, threshold: 55 },
-];
-
-const TRIPS_LIBRARY = [
-  { id: "t1", author: "Marta O.", title: "Italy, autumn", duration: "15 days", dates: "Sep 28 – Oct 12", cities: ["Rome", "Florence", "Sorrento", "Positano"], cover: ["#C4A5A0", "#8C6A5B"], palette: ["#3E4A3D", "#8C6A5B", "#C4A5A0", "#171512", "#A8785B"], likes: 428, itemCount: 22, tagged: true },
-  { id: "t2", author: "Jonas B.", title: "Kyoto in bloom", duration: "8 days", dates: "Apr 2 – Apr 10", cities: ["Kyoto", "Nara"], cover: ["#171512", "#A8785B"], palette: ["#171512", "#3E4A3D", "#171512", "#C4A5A0"], likes: 891, itemCount: 16, tagged: true },
-  { id: "t3", author: "Priya S.", title: "Lisbon, slow week", duration: "7 days", dates: "Jun 14 – Jun 21", cities: ["Lisbon"], cover: ["#171512", "#C4A5A0"], palette: ["#171512", "#C4A5A0", "#171512"], likes: 213, itemCount: 12, tagged: false },
-  { id: "t4", author: "Tomás R.", title: "Patagonia trek", duration: "13 days", dates: "Nov 3 – Nov 16", cities: ["Puerto Natales", "Torres del Paine", "El Chaltén"], cover: ["#3E4A3D", "#171512"], palette: ["#3E4A3D", "#171512", "#8C6A5B", "#171512"], likes: 1042, itemCount: 27, tagged: true },
-];
-
-const TRIP_LUGGAGE = [
-  { id: "l1", label: "Brushed wool overshirt", tagged: true, store: "Toast", price: 175, color: "#171512", category: "outerwear" },
-  { id: "l2", label: "Waffle-knit crewneck", tagged: true, store: "Arket", price: 68, color: "#C4A5A0", category: "knitwear" },
-  { id: "l5", label: "Vintage silk scarf", tagged: false, color: "#171512", category: "accessories" },
-  { id: "l7", label: "Woven leather belt", tagged: false, color: "#8C6A5B", category: "accessories" },
-  { id: "l8", label: "Linen button-down", tagged: false, color: "#A8785B", category: "tops" },
-];
 
 const ICONS = { sun: Sun, cloud: Cloud, rain: CloudRain, partly: CloudSun };
 
@@ -463,15 +431,11 @@ const GLOBAL_STYLES = `
 `;
 
 /* ---------------------------------------------------
-   SCREEN: DISCOVER (swipe feed)
+   PLACEHOLDER: COMING SOON
 --------------------------------------------------- */
-
-const DISCOVER_CATEGORIES = ["all", "tops", "knitwear", "outerwear", "bottoms", "dresses", "shoes", "swimwear", "bags", "accessories"];
 
 // A branded "coming soon" placeholder used for features that are built but
 // waiting on real product data (Discover's taste engine, Watch's price alerts).
-// The tab stays visible so users know what's coming; the real screen is one
-// line away in the router when the data layer is ready.
 function ComingSoon({ icon: Icon, title, description, points = [] }) {
   return (
     <div style={{ padding: "44px 32px 88px", display: "flex", justifyContent: "center" }}>
@@ -501,550 +465,6 @@ function ComingSoon({ icon: Icon, title, description, points = [] }) {
         <p style={{ fontSize: 13, color: "#8C8880", margin: "26px 0 0", lineHeight: 1.5 }}>
           We're putting the finishing touches on this. Plan a trip and build your closet in the meantime — it all connects here.
         </p>
-      </div>
-    </div>
-  );
-}
-
-function DiscoverScreen({ liked, setLiked, watchlist, onToggleWatch, products = CATALOG, feedState = "ready" }) {
-  const [category, setCategory] = useState("all");
-  const [index, setIndex] = useState(0);
-  const [history, setHistory] = useState([]); // [{ id, action }] for undo
-  const [dragX, setDragX] = useState(0);
-  const [dragging, setDragging] = useState(false);
-  const [exiting, setExiting] = useState(null); // 'like' | 'pass'
-  const startX = useRef(0);
-
-  // The feed now loads in App — this screen was the only thing fetching it, so
-  // while it sat behind <ComingSoon /> no live product ever reached the app and
-  // every buy link fell through to an untracked Amazon search.
-  const allProducts = products;
-
-  const deck = useMemo(
-    () => allProducts.filter((c) => category === "all" || c.category === category),
-    [allProducts, category]
-  );
-
-  // Reset position when the category changes so each deck starts fresh.
-  useEffect(() => {
-    setIndex(0);
-    setHistory([]);
-    setDragX(0);
-    setExiting(null);
-  }, [category, feedState]);
-
-  const current = deck[index];
-  const next = deck[index + 1];
-  const done = index >= deck.length;
-
-  const commit = useCallback(
-    (action) => {
-      if (!current) return;
-      setExiting(action);
-      // let the card animate out before advancing
-      setTimeout(() => {
-        if (action === "like") setLiked((l) => (l.some((x) => x.id === current.id) ? l : [...l, current]));
-        setHistory((h) => [...h, { id: current.id, action }]);
-        setIndex((i) => i + 1);
-        setDragX(0);
-        setExiting(null);
-      }, 220);
-    },
-    [current, setLiked]
-  );
-
-  const undo = useCallback(() => {
-    if (history.length === 0) return;
-    const last = history[history.length - 1];
-    if (last.action === "like") setLiked((l) => l.filter((x) => x.id !== last.id));
-    setHistory((h) => h.slice(0, -1));
-    setIndex((i) => Math.max(0, i - 1));
-    setDragX(0);
-  }, [history, setLiked]);
-
-  // Pointer drag (works for mouse and touch via pointer events)
-  const onPointerDown = (e) => {
-    if (!current || exiting) return;
-    setDragging(true);
-    startX.current = e.clientX;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-  };
-  const onPointerMove = (e) => {
-    if (!dragging) return;
-    setDragX(e.clientX - startX.current);
-  };
-  const onPointerUp = () => {
-    if (!dragging) return;
-    setDragging(false);
-    const threshold = 110;
-    if (dragX > threshold) commit("like");
-    else if (dragX < -threshold) commit("pass");
-    else setDragX(0);
-  };
-
-  // Keyboard support — swipe-only would exclude keyboard and screen reader users.
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.key === "ArrowRight") commit("like");
-      if (e.key === "ArrowLeft") commit("pass");
-      if (e.key.toLowerCase() === "z") undo();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [commit, undo]);
-
-  const offset = exiting === "like" ? 520 : exiting === "pass" ? -520 : dragX;
-  const rotation = offset / 22;
-  const likeOpacity = Math.max(0, Math.min(1, offset / 110));
-  const passOpacity = Math.max(0, Math.min(1, -offset / 110));
-
-  return (
-    <div>
-      <header style={{ padding: "28px 32px 18px", borderBottom: "1px solid #ECEAE6" }}>
-        <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", color: "#171512", textTransform: "uppercase", marginBottom: 4 }}>
-          {liked.length} liked · {watchlist.length} watching
-        </div>
-        <h1 style={{ fontFamily: FONT_DISPLAY, lineHeight: 1.05, fontWeight: 700, fontSize: 32, margin: 0, letterSpacing: "-0.02em" }}>Discover</h1>
-
-        <div style={{ display: "flex", gap: 6, marginTop: 18, flexWrap: "wrap" }}>
-          {DISCOVER_CATEGORIES.map((c) => (
-            <button
-              key={c}
-              className="focus-ring"
-              onClick={() => setCategory(c)}
-              style={{
-                padding: "7px 13px",
-                borderRadius: 0,
-                border: "1px solid " + (category === c ? "#171512" : "#ECEAE6"),
-                background: category === c ? "#171512" : "transparent",
-                color: category === c ? "#FFFFFF" : "#171512",
-                fontSize: 13,
-                textTransform: "capitalize",
-              }}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-      </header>
-
-      <div style={{ padding: "32px 20px 60px", display: "flex", flexDirection: "column", alignItems: "center" }}>
-        {done ? (
-          <div style={{ width: "100%", maxWidth: 420, textAlign: "center" }}>
-            <div style={{ fontFamily: FONT_DISPLAY, marginTop: 28, letterSpacing: "-0.02em", fontWeight: 700, lineHeight: 1.1, fontSize: 22, marginBottom: 8 }}>
-              That's everything in {category === "all" ? "your feed" : category}
-            </div>
-            <p style={{ fontSize: 13, color: "#8C8880", margin: "0 0 24px", lineHeight: 1.5 }}>
-              You liked {history.filter((h) => h.action === "like").length} of {history.length} pieces. Those are shaping what we show you next.
-            </p>
-
-            {liked.length > 0 && (
-              <div style={{ marginBottom: 24 }}>
-                <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", textTransform: "uppercase", color: "#171512", marginBottom: 12 }}>
-                  what you liked
-                </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-                  {liked.slice(-8).map((item) => (
-                    <div key={item.id} style={{ width: 62 }}>
-                      <ProductVisual imageUrl={item.imageUrl} imageFallback={item.imageFallback} color={item.color} kind={item.kind} height={80} fit="contain" />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
-              {category !== "all" && (
-                <button className="focus-ring" onClick={() => setCategory("all")} style={{ background: "#171512", color: "#FFFFFF", border: "none", borderRadius: 0, padding: "11px 20px", fontSize: 15 }}>
-                  Browse everything
-                </button>
-              )}
-              <button className="focus-ring" onClick={() => { setIndex(0); setHistory([]); }} style={{ background: "none", color: "#171512", border: "1px solid #ECEAE6", borderRadius: 0, padding: "11px 20px", fontSize: 15 }}>
-                Start over
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            {/* card stack */}
-            <div style={{ position: "relative", width: "100%", maxWidth: 380, height: 520, marginBottom: 24 }}>
-              {/* the next card peeking behind */}
-              {next && (
-                <div style={{ position: "absolute", inset: 0, transform: "scale(0.95) translateY(12px)", opacity: 0.55, pointerEvents: "none" }}>
-                  <SwipeCard item={next} />
-                </div>
-              )}
-
-              {current && (
-                <div
-                  onPointerDown={onPointerDown}
-                  onPointerMove={onPointerMove}
-                  onPointerUp={onPointerUp}
-                  onPointerCancel={onPointerUp}
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    transform: `translateX(${offset}px) rotate(${rotation}deg)`,
-                    transition: dragging ? "none" : "transform 0.22s ease",
-                    cursor: dragging ? "grabbing" : "grab",
-                    touchAction: "none",
-                  }}
-                >
-                  <SwipeCard
-                    item={current}
-                    watching={watchlist.some((w) => w.id === current.id)}
-                    onToggleWatch={() => onToggleWatch(current)}
-                    likeOpacity={likeOpacity}
-                    passOpacity={passOpacity}
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* controls */}
-            <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-              <button
-                aria-label="Pass"
-                className="focus-ring"
-                onClick={() => commit("pass")}
-                style={{ width: 58, height: 58, borderRadius: "50%", border: "1px solid #ECEAE6", background: "#F6F5F3", display: "flex", alignItems: "center", justifyContent: "center" }}
-              >
-                <X size={24} color="#8C8880" />
-              </button>
-
-              <button
-                aria-label="Undo last swipe"
-                className="focus-ring"
-                onClick={undo}
-                disabled={history.length === 0}
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: "50%",
-                  border: "1px solid #ECEAE6",
-                  background: "transparent",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: history.length === 0 ? 0.35 : 1,
-                  cursor: history.length === 0 ? "default" : "pointer",
-                }}
-              >
-                <RotateCcw size={17} color="#171512" />
-              </button>
-
-              <button
-                aria-label="Like"
-                className="focus-ring"
-                onClick={() => commit("like")}
-                style={{ width: 58, height: 58, borderRadius: "50%", border: "none", background: "#9E3B52", display: "flex", alignItems: "center", justifyContent: "center" }}
-              >
-                <Heart size={22} color="#F6F5F3" fill="#F6F5F3" />
-              </button>
-            </div>
-
-            <div style={{ fontSize: 10.5, color: "#8C8880", marginTop: 16, fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.22em" }}>
-              swipe, tap, or use ← → keys
-            </div>
-            <p style={{ fontSize: 10, color: "#8C8880", marginTop: 10, lineHeight: 1.5, maxWidth: 320 }}>{AFFILIATE_DISCLOSURE}</p>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function SwipeCard({ item, watching, onToggleWatch, likeOpacity = 0, passOpacity = 0 }) {
-  return (
-    <div
-      style={{
-        width: "100%",
-        height: "100%",
-        background: "#F6F5F3",
-        borderRadius: 0,
-        overflow: "hidden",
-        
-        position: "relative",
-        display: "flex",
-        flexDirection: "column",
-        userSelect: "none",
-      }}
-    >
-      <div style={{ flex: 1, position: "relative", overflow: "hidden" }}>
-        <div style={{ position: "absolute", inset: 0 }}>
-          <ProductVisual imageUrl={item.imageUrl} imageFallback={item.imageFallback} color={item.color} kind={item.kind} height="100%" radius={0} fit="contain" />
-        </div>
-
-        {/* watchlist toggle */}
-        {onToggleWatch && (
-          <button
-            aria-label={watching ? `Remove ${item.title} from watchlist` : `Add ${item.title} to watchlist`}
-            className="focus-ring"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleWatch();
-            }}
-            style={{
-              position: "absolute",
-              top: 12,
-              right: 12,
-              width: 38,
-              height: 38,
-              borderRadius: "50%",
-              border: "none",
-              background: "rgba(247,243,234,0.92)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              
-            }}
-          >
-            <Star size={17} color="#171512" fill={watching ? "#171512" : "none"} />
-          </button>
-        )}
-
-        {/* swipe intent overlays */}
-        <div style={{ position: "absolute", top: 16, left: 16, opacity: likeOpacity, transition: "opacity 0.1s", pointerEvents: "none" }}>
-          <span style={{ border: "2.5px solid #171512", color: "#171512", padding: "5px 12px", borderRadius: 0, fontFamily: FONT_MONO, fontSize: 10.5, fontWeight: 600, letterSpacing: "0.22em", background: "rgba(247,243,234,0.85)", transform: "rotate(-12deg)", display: "inline-block" }}>
-            LIKE
-          </span>
-        </div>
-        <div style={{ position: "absolute", top: 16, right: 16, opacity: passOpacity, transition: "opacity 0.1s", pointerEvents: "none" }}>
-          <span style={{ border: "2.5px solid #9E3B52", color: "#9E3B52", padding: "5px 12px", borderRadius: 0, fontFamily: FONT_MONO, fontSize: 10.5, fontWeight: 600, letterSpacing: "0.22em", background: "rgba(247,243,234,0.85)", transform: "rotate(12deg)", display: "inline-block" }}>
-            PASS
-          </span>
-        </div>
-      </div>
-
-      {/* details — small, so the image dominates */}
-      <div style={{ padding: "13px 16px 15px", borderTop: "1px solid #ECEAE6", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.title}</div>
-          <div style={{ fontSize: 11.5, color: "#8C8880", marginTop: 2 }}>{item.store}</div>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-          <div style={{ fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.22em", fontSize: 10.5 }}>
-            {hasRealPrice(item) && item.was && item.was > item.price && (
-              <span style={{ textDecoration: "line-through", color: "#8C8880", fontSize: 11.5, marginRight: 5 }}>${item.was}</span>
-            )}
-            {hasRealPrice(item) && <span style={{ color: item.was && item.was > item.price ? "#9E3B52" : "#171512", fontWeight: 500 }}>${item.price}</span>}
-          </div>
-          {/* Buy link. Feed products carry the tracked aw_deep_link (that's the
-              click that earns) so it always wins; seed items fall back to a
-              retailer search so the card is never a dead end. Stops propagation
-              so it doesn't trigger a swipe. */}
-          {(() => {
-            const { url, tracked, exact } = buyLinkFor(item);
-            return (
-              <a
-                href={url}
-                target="_blank"
-                rel={tracked ? "noopener noreferrer sponsored" : "noopener noreferrer"}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => e.stopPropagation()}
-                className="focus-ring"
-                aria-label={`${exact ? "View" : "Find"} ${item.title} at ${item.store}`}
-                style={{ display: "flex", alignItems: "center", gap: 5, background: C.ink, color: C.canvas, fontFamily: F.sans, fontWeight: 600, borderRadius: 10, padding: "9px 13px", fontSize: 11, textDecoration: "none" }}
-              >
-                Find it <ExternalLink size={10} />
-              </a>
-            );
-          })()}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ---------------------------------------------------
-   SCREEN: WATCH (live feed)
---------------------------------------------------- */
-
-function WatchScreen({ tracked, setTracked }) {
-  const [notifyAll, setNotifyAll] = useState(true);
-  const [filter, setFilter] = useState("all"); // all | sale
-
-  const onSale = useMemo(
-    () => tracked.filter((i) => i.droppedAt || (i.history?.length > 1 && i.history[i.history.length - 1] < i.history[0])),
-    [tracked]
-  );
-
-  const visible = useMemo(
-    () => (filter === "sale" ? onSale : tracked),
-    [filter, onSale, tracked]
-  );
-
-  const removeItem = (id) => setTracked((t) => t.filter((x) => x.id !== id));
-  const toggleNotify = (id) =>
-    setTracked((t) => t.map((x) => (x.id === id ? { ...x, notify: x.notify === false ? true : false } : x)));
-
-  return (
-    <div>
-      <header style={{ padding: "28px 32px 20px", borderBottom: "1px solid #ECEAE6" }}>
-        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: 16 }}>
-          <div>
-            <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", color: "#171512", textTransform: "uppercase", marginBottom: 4 }}>
-              {tracked.length} {tracked.length === 1 ? "item" : "items"}
-              {onSale.length > 0 && ` · ${onSale.length} on sale`}
-            </div>
-            <h1 style={{ fontFamily: FONT_DISPLAY, lineHeight: 1.05, fontWeight: 700, fontSize: 32, margin: 0, letterSpacing: "-0.02em" }}>Watchlist</h1>
-          </div>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 18, flexWrap: "wrap" }}>
-          <div style={{ display: "flex", gap: 6 }}>
-            {[
-              { id: "all", label: "Everything" },
-              { id: "sale", label: `On sale${onSale.length ? ` (${onSale.length})` : ""}` },
-            ].map((f) => (
-              <button
-                key={f.id}
-                className="focus-ring"
-                onClick={() => setFilter(f.id)}
-                style={{
-                  padding: "7px 14px",
-                  borderRadius: 0,
-                  border: "1px solid " + (filter === f.id ? "#171512" : "#ECEAE6"),
-                  background: filter === f.id ? "#171512" : "transparent",
-                  color: filter === f.id ? "#FFFFFF" : "#171512",
-                  fontSize: 13,
-                }}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          {/* master notification toggle */}
-          <button
-            className="focus-ring"
-            onClick={() => setNotifyAll((n) => !n)}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "7px 14px",
-              borderRadius: 0,
-              border: "1px solid #ECEAE6",
-              background: notifyAll ? "#F6F5F3" : "transparent",
-              fontSize: 13,
-            }}
-          >
-            {notifyAll ? <Bell size={13} color="#171512" /> : <BellOff size={13} color="#8C8880" />}
-            {notifyAll ? "Sale alerts on" : "Sale alerts off"}
-          </button>
-        </div>
-      </header>
-
-      <div style={{ padding: "22px 32px 60px", maxWidth: 760 }}>
-        {visible.length === 0 ? (
-          <div style={{ border: "1.5px dashed #ECEAE6", borderRadius: 0, padding: "44px 24px", textAlign: "center", color: "#8C8880", fontSize: 15 }}>
-            {tracked.length === 0
-              ? "Nothing here yet. Star items while you're browsing to watch them."
-              : "Nothing on sale right now. We'll let you know the moment something drops."}
-          </div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-            {visible.map((item) => {
-              const current = item.history[item.history.length - 1];
-              const original = item.history[0];
-              const dropped = current < original;
-              const pct = dropped ? Math.round((1 - current / original) * 100) : 0;
-              const muted = item.notify === false || !notifyAll;
-
-              return (
-                <div
-                  key={item.id}
-                  className="tracked-row"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 14,
-                    background: "#F6F5F3",
-                    border: "1px solid " + (dropped ? "#9E3B52" : "#ECEAE6"),
-                    borderLeft: dropped ? "3px solid #9E3B52" : "1px solid #ECEAE6",
-                    borderRadius: 0,
-                    padding: "12px 14px",
-                  }}
-                >
-                  <div style={{ width: 52, height: 52, flexShrink: 0 }}>
-                    <ProductVisual imageUrl={item.imageUrl} imageFallback={item.imageFallback} color={item.color || "#8A8172"} kind={item.kind} height={52} fit="contain" />
-                  </div>
-
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 15, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {item.title}
-                    </div>
-                    <div style={{ fontSize: 11.5, color: "#8C8880", marginTop: 2, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      <span>{item.store}</span>
-                      {dropped && (
-                        <>
-                          <span>·</span>
-                          <span style={{ color: "#9E3B52", fontWeight: 500 }}>dropped {item.droppedAt || "recently"}</span>
-                        </>
-                      )}
-                      {muted && (
-                        <>
-                          <span>·</span>
-                          <span>alerts off</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <div style={{ textAlign: "right", flexShrink: 0 }}>
-                    <div style={{ fontFamily: FONT_MONO, letterSpacing: "0.22em", fontSize: 10.5, fontWeight: 600, color: dropped ? "#9E3B52" : "#171512" }}>
-                      ${current}
-                    </div>
-                    {dropped && (
-                      <div style={{ fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.22em", fontSize: 10.5, color: "#8C8880" }}>
-                        <span style={{ textDecoration: "line-through" }}>${original}</span>
-                        <span style={{ color: "#9E3B52", marginLeft: 5 }}>−{pct}%</span>
-                      </div>
-                    )}
-                  </div>
-
-                  <button
-                    aria-label={muted ? `Turn on alerts for ${item.title}` : `Turn off alerts for ${item.title}`}
-                    className="focus-ring"
-                    onClick={() => toggleNotify(item.id)}
-                    style={{ background: "none", border: "none", padding: 5, flexShrink: 0 }}
-                  >
-                    {item.notify === false ? <BellOff size={15} color="#8C8880" /> : <Bell size={15} color="#171512" />}
-                  </button>
-
-                  <a
-                    href={item.sourceUrl || "#"}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`View ${item.title} at ${item.store}`}
-                    className="focus-ring"
-                    style={{ padding: 5, flexShrink: 0, display: "flex", color: "#171512" }}
-                  >
-                    <ExternalLink size={15} />
-                  </a>
-
-                  <button
-                    aria-label={`Stop watching ${item.title}`}
-                    className="focus-ring"
-                    onClick={() => removeItem(item.id)}
-                    style={{ background: "none", border: "none", padding: 5, flexShrink: 0, color: "#8C8880" }}
-                  >
-                    <X size={15} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {tracked.length > 0 && (
-          <p style={{ fontSize: 11.5, color: "#8C8880", marginTop: 20, lineHeight: 1.6 }}>
-            Sale alerts are checked continuously. You'll be notified as soon as anything you're
-            watching drops below its recent price.
-          </p>
-        )}
       </div>
     </div>
   );
@@ -1645,8 +1065,6 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   // Everyone starts on a blank canvas. A pre-filled sample trip read as
   // someone else's data — a 14-day Italy itinerary nobody asked for — and made
   // it unclear how to begin your own. The empty state explains the app instead.
-  // STARTER_COUNTRIES / STARTER_LEGS are kept in the file as the shape
-  // reference for a country and a leg, but nothing loads them any more.
   const markOnboarded = useCallback(() => {
     try { localStorage.setItem("fly_onboarded", "1"); } catch {}
   }, []);
@@ -3531,23 +2949,6 @@ function initials(name) {
   return name.split(" ").map((p) => p[0]).join("").toUpperCase();
 }
 
-// Mock social graph. Real version needs a backend — these stand in so the
-// profile and explore views can be designed and reviewed now.
-const PEOPLE = [
-  { id: "u1", name: "Marta O.", handle: "@marta", bio: "Slow travel, linen, good coffee.", avatar: "#8C6A5B", followers: 1240, following: 189, trips: ["t1", "t8"], followed: true },
-  { id: "u2", name: "Jonas B.", handle: "@jonasb", bio: "Kyoto in spring is the whole personality.", avatar: "#171512", followers: 892, following: 210, trips: ["t2"], followed: false },
-  { id: "u3", name: "Priya S.", handle: "@priya", bio: "One carry-on, always.", avatar: "#171512", followers: 415, following: 98, trips: ["t3"], followed: true },
-  { id: "u4", name: "Tomás R.", handle: "@tomasr", bio: "Mountains, mostly.", avatar: "#3E4A3D", followers: 2103, following: 76, trips: ["t4"], followed: false },
-];
-
-// Finds who packed a given trip. Lives at module scope because both the shelf
-// and the trip detail screen need it, and they're siblings under the shell.
-function authorOfTrip(trip, people) {
-  if (!trip) return null;
-  return people.find((u) => u.trips?.includes(trip.id)) || null;
-}
-
-
 function Avatar({ color, name, size = 40 }) {
   return (
     <div
@@ -4918,131 +4319,6 @@ function ClosetSection({ wardrobe, closetPublic, setClosetPublic, onEdit, onAddP
   );
 }
 
-function TripDetailScreen({ trip, pins, onBack, author, onOpenAuthor }) {
-  const [liked, setLiked] = useState(false);
-  const [likeCount, setLikeCount] = useState(trip.likes);
-  const [similarItem, setSimilarItem] = useState(null);
-
-  const similarMatches = useMemo(() => (similarItem ? findSimilar(similarItem, pins) : []), [similarItem, pins]);
-
-  const toggleLike = () => { setLiked((l) => !l); setLikeCount((c) => (liked ? c - 1 : c + 1)); };
-
-  return (
-    <div>
-      <header style={{ padding: "22px 32px 20px", borderBottom: "1px solid #ECEAE6" }}>
-        <button className="focus-ring" onClick={onBack} style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: "none", color: "#8C8880", fontSize: 13, padding: 0, marginBottom: 18 }}>
-          <ArrowLeft size={14} /> back to the shelf
-        </button>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 16 }}>
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-              {author && onOpenAuthor ? (
-                <button
-                  className="focus-ring"
-                  onClick={() => onOpenAuthor(author.id)}
-                  style={{ display: "flex", alignItems: "center", gap: 8, background: "none", border: "none", padding: 0, cursor: "pointer" }}
-                >
-                  <Avatar color={author.avatar} name={author.name} size={26} />
-                  <span style={{ fontSize: 13, color: "#171512", textDecoration: "underline", textDecorationColor: "#ECEAE6", textUnderlineOffset: 3 }}>
-                    {trip.author}
-                  </span>
-                </button>
-              ) : (
-                <>
-                  <div style={{ width: 26, height: 26, borderRadius: "50%", background: "#171512", color: "#FFFFFF", fontSize: 10.5, fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.22em", display: "flex", alignItems: "center", justifyContent: "center" }}>{initials(trip.author)}</div>
-                  <span style={{ fontSize: 13, color: "#8C8880" }}>{trip.author}</span>
-                </>
-              )}
-            </div>
-            <h1 style={{ fontFamily: FONT_DISPLAY, lineHeight: 1.05, fontWeight: 700, fontSize: 32, margin: "0 0 8px", letterSpacing: "-0.02em" }}>{trip.title}</h1>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#8C8880", marginBottom: 10 }}>
-              <MapPin size={12} />
-              {trip.cities.join(" · ")}
-            </div>
-            <RouteStrip cities={trip.cities} w={180} />
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 20 }}>
-            <button className="like-btn focus-ring" onClick={toggleLike} style={{ display: "flex", alignItems: "center", gap: 6, background: "#F6F5F3", border: "1px solid #ECEAE6", borderRadius: 0, padding: "8px 14px", fontSize: 13 }}>
-              <Heart size={14} color="#9E3B52" fill={liked ? "#9E3B52" : "none"} />
-              {likeCount}
-            </button>
-            <span style={{ fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.22em", fontSize: 10.5, color: "#8C8880" }}>{trip.duration} · {trip.dates}</span>
-          </div>
-        </div>
-      </header>
-
-      <div style={{ padding: "28px 32px 60px", maxWidth: 860 }}>
-        <section style={{ marginBottom: 36 }}>
-          <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", textTransform: "uppercase", color: "#171512", marginBottom: 14 }}>the trip</div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 14 }}>
-            {trip.palette.slice(0, 5).map((c, i) => (
-              <div key={i}>
-                <div style={{ height: 190, borderRadius: 0, background: `linear-gradient(155deg, ${c}, ${trip.palette[(i + 1) % trip.palette.length]})`, marginBottom: 6 }} />
-                <div style={{ fontSize: 11.5, color: "#8C8880" }}>Moment {i + 1}</div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section>
-          <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", textTransform: "uppercase", color: "#171512", marginBottom: 4 }}>the luggage</div>
-          <p style={{ fontSize: 13, color: "#8C8880", margin: "4px 0 16px", lineHeight: 1.5 }}>
-            Tagged items link to where {trip.author.split(" ")[0]} got them. Untagged items appear in the photos but weren't linked — tap "find similar" to see close matches picked for your style.
-          </p>
-          <div style={{ background: "#F6F5F3", borderRadius: 0, overflow: "hidden", border: "1px solid #ECEAE6" }}>
-            {TRIP_LUGGAGE.map((item, idx) => (
-              <div key={item.id} className="item-row" style={{ display: "flex", alignItems: "center", gap: 14, padding: "13px 16px", borderBottom: idx < TRIP_LUGGAGE.length - 1 ? "1px solid #ECEAE6" : "none" }}>
-                <div style={{ width: 38, height: 38, borderRadius: 0, flexShrink: 0, background: `linear-gradient(160deg, ${item.color}, ${item.color}CC)` }} />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 15, fontWeight: 500 }}>{item.label}</div>
-                  <div style={{ fontSize: 11.5, color: "#8C8880", marginTop: 2 }}>{item.tagged ? item.store : "not tagged"}</div>
-                </div>
-                {item.tagged ? (
-                  <>
-                    <span style={{ fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.22em", fontSize: 10.5, flexShrink: 0 }}>${item.price}</span>
-                    <button className="focus-ring" style={{ display: "flex", alignItems: "center", gap: 5, background: "#171512", color: "#FFFFFF", border: "none", borderRadius: 0, padding: "7px 12px", fontSize: 11.5, flexShrink: 0 }}>
-                      <Tag size={11} /> view <ExternalLink size={10} />
-                    </button>
-                  </>
-                ) : (
-                  <button className="focus-ring" onClick={() => setSimilarItem(item)} style={{ display: "flex", alignItems: "center", gap: 5, background: "none", color: "#9E3B52", border: "1px solid #ECEAE6", borderRadius: 0, padding: "7px 12px", fontSize: 11.5, flexShrink: 0 }}>
-                    <HelpCircle size={11} /> find similar
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      </div>
-
-      {similarItem && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(33,29,24,0.42)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 20 }} onClick={() => setSimilarItem(null)}>
-          <div onClick={(e) => e.stopPropagation()} style={{ background: "#F6F5F3", borderRadius: 0, padding: 24, width: 400, maxWidth: "100%", maxHeight: "88vh", overflowY: "auto" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 4 }}>
-              <div>
-                <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", textTransform: "uppercase", color: "#8C8880", marginBottom: 4 }}>not tagged in this luggage</div>
-                <h2 style={{ fontFamily: FONT_DISPLAY, letterSpacing: "-0.02em", lineHeight: 1.1, fontSize: 22, fontWeight: 700, margin: 0 }}>{similarItem.label}</h2>
-              </div>
-              <button className="focus-ring" onClick={() => setSimilarItem(null)} style={{ background: "none", border: "none" }}><X size={18} /></button>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 7, margin: "16px 0 4px" }}>
-              <Sparkles size={13} color="#9E3B52" />
-              <span style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", textTransform: "uppercase", color: "#9E3B52" }}>close matches for you</span>
-            </div>
-            <p style={{ fontSize: 11.5, color: "#8C8880", margin: "4px 0 16px", lineHeight: 1.5 }}>
-              {trip.author.split(" ")[0]} didn't link a source for this piece, so these are ranked by color closeness to what's shown{pins.length > 0 ? " and fit with your own mood board" : ""}.
-            </p>
-            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-              {similarMatches.map(({ item, factors }, i) => <MatchCard key={item.id} item={item} factors={factors} index={i} />)}
-              {similarMatches.length === 0 && <div style={{ fontSize: 13, color: "#8C8880" }}>No close matches found for this category yet.</div>}
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /* ---------------------------------------------------
    APP SHELL: shared state + tab navigation
 --------------------------------------------------- */
@@ -5465,13 +4741,9 @@ function Gateway({ onEnter }) {
   );
 }
 
-// Watch and Discover are built but gated behind <ComingSoon /> until a real
-// product feed exists. They added tab clutter without adding anything usable,
-// so they're out of the nav — the router branches and screen code are
-// untouched, so restoring them is a one-line change here.
 // Four tabs, bottom nav. Watch and Discover stay out until a real product feed
-// exists — their screens and router branches are untouched, so returning them
-// is a one-line change here.
+// exists. Only their <ComingSoon /> router branches remain; the screens
+// themselves were deleted and live in git history.
 // Trips leads. The trip is where FLY's actual idea lives — a weather-matched
 // list built against a closet you own — and a first-time visitor lands on a
 // populated sample trip rather than a sparse product grid. The Feed is where
@@ -5919,10 +5191,6 @@ export default function App() {
   }, [feedProducts]);
 
   const [openTrip, setOpenTrip] = useState(null);
-  // People + profile navigation live here (not in ShelfScreen) because the
-  // trip detail screen is a sibling and also needs to route to a profile.
-  const [people, setPeople] = useState(PEOPLE);
-  const [openProfile, setOpenProfile] = useState(null);
   const [toast, setToast] = useState(null);
 
   // Saved trips shown on the "You" tab, persisted independently of the single
@@ -6015,9 +5283,8 @@ export default function App() {
   }, [saveWardrobe]);
 
   // Drop-in replacement for setLiked that syncs whatever changed. Handed to
-  // FeedScreen and DiscoverScreen in place of the raw setter, so neither can
-  // update likes without the cloud hearing about it — and neither needed its
-  // API changed.
+  // FeedScreen in place of the raw setter, so it can't update likes without the
+  // cloud hearing about it — and it didn't need its API changed.
   //
   // `next` is computed outside the updater deliberately: React can invoke an
   // updater more than once, and side effects belong nowhere near that.
@@ -6056,24 +5323,9 @@ export default function App() {
   }, []);
 
   const handleOpenTrip = useCallback((trip) => setOpenTrip(trip), []);
-  const handleBackFromTrip = useCallback(() => setOpenTrip(null), []);
-
-  // Opening a profile from anywhere (explore, a luggage card, a trip detail)
-  // closes the trip view and lands on the shelf tab showing that person.
-  const handleOpenProfile = useCallback((userId) => {
-    setOpenTrip(null);
-    setOpenProfile(userId);
-    setTab("shelf");
-  }, []);
-  const handleToggleFollow = useCallback(
-    (id) => setPeople((p) => p.map((u) => (u.id === id ? { ...u, followed: !u.followed } : u))),
-    []
-  );
-
 
   const goToTab = useCallback((id) => {
     setOpenTrip(null);
-    setOpenProfile(null); // don't strand the user on someone else's profile
     // Leaving a searchable tab drops the query, so a stale filter can't hide
     // content on a tab with no search box to explain it.
     setSearchOpen(false);
@@ -6160,7 +5412,6 @@ export default function App() {
       );
     } catch {}
     setOpenTrip(null);
-    setOpenProfile(null);
     setTab("trips");
     setPlannerKey((k) => k + 1);
   }, []);
@@ -6265,18 +5516,8 @@ export default function App() {
       {/* Everything that scrolls. flex:1 pushes the nav to the bottom edge. */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column" }}>
       {/* Screens */}
-      {openTrip ? (
-        <TripDetailScreen
-          trip={openTrip}
-          pins={pins}
-          onBack={handleBackFromTrip}
-          author={authorOfTrip(openTrip, people)}
-          onOpenAuthor={handleOpenProfile}
-        />
-      ) : tab === "board" ? (
-        // Discover is built (DiscoverScreen) but gated until a real product feed
-        // is wired — the taste engine is only meaningful with real products to
-        // swipe on. Swap the ComingSoon line back to <DiscoverScreen …/> to ship it.
+      {tab === "board" ? (
+        // Placeholder for Discover. Not reachable: "board" is not in TABS.
         <ComingSoon
           icon={Compass}
           title="Discover your taste"
@@ -6288,9 +5529,7 @@ export default function App() {
           ]}
         />
       ) : tab === "watch" ? (
-        // Watch (WatchScreen) is gated until live pricing exists — it promises
-        // price-drop alerts it can't deliver without a real feed. Swap back to
-        // <WatchScreen …/> once prices are live.
+        // Placeholder for Watch. Not reachable: "watch" is not in TABS.
         <ComingSoon
           icon={Bell}
           title="Watch the pieces you love"
