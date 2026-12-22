@@ -3461,6 +3461,14 @@ function AddByLink({ onClose, onSave }) {
     }
   };
 
+  // Everything goes, the link included. A link left behind gets the next paste
+  // added to its end, and the piece is saved under the wrong shop.
+  const startOver = () => {
+    setLink("");
+    setPage(null);
+    setError("");
+  };
+
   return (
     <div className="fly-sheet" role="dialog" aria-label="Add by link" style={{ zIndex: 60, background: C.canvas }}>
       <div style={{ padding: "16px 18px 0" }}>
@@ -3476,7 +3484,7 @@ function AddByLink({ onClose, onSave }) {
       </div>
 
       {page ? (
-        <LinkResult page={page} onSave={onSave} onBack={() => setPage(null)} />
+        <LinkResult page={page} onSave={onSave} onBack={startOver} />
       ) : (
         <form onSubmit={look} style={{ padding: "0 18px 18px" }}>
           <label htmlFor="fly-link" style={{ display: "block", fontFamily: F.sans, fontSize: 14, color: C.muted, lineHeight: 1.5, marginBottom: 12 }}>
@@ -3506,14 +3514,12 @@ function AddByLink({ onClose, onSave }) {
   );
 }
 
-// One garment, full screen. Naming is optional — most people won't, and a
-// wardrobe of unnamed photos is still a wardrobe. Category is what packing
-// needs, so that's the thing the sheet actually pushes.
 const LINK_PRIMARY = { display: "block", width: "100%", textAlign: "center", background: C.ink, color: C.canvas, border: 0, fontFamily: F.sans, fontSize: 14, fontWeight: 600, padding: 16, borderRadius: 14 };
 
-// What a link turned up, before it's saved. Whatever the page didn't give us,
-// the person can fill in: some shops refuse to be read at all, and that must
-// not be a dead end. The price is the exception. It is only ever the page's.
+// What a link turned up, before it's saved. One form in every case, filled in
+// as far as the page let us: some shops refuse to be read at all, and the ones
+// that don't often have a clumsy title. The price is the exception. It is only
+// ever the page's, so it's shown and never asked for.
 function LinkResult({ page, onSave, onBack }) {
   const fileRef = useRef(null);
   const [name, setName] = useState(page.title || "");
@@ -3521,9 +3527,8 @@ function LinkResult({ page, onSave, onBack }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const complete = !page.note && page.title && page.image;
   const shown = photo || page.image;
-  const ready = !busy && Boolean(name.trim() || shown);
+  const ready = !busy && Boolean(name.trim());
   const facts = [
     page.price != null ? formatPrice(page.price, page.currency) : page.note ? null : "No price found on the page",
     page.siteName || siteFromUrl(page.url),
@@ -3568,21 +3573,15 @@ function LinkResult({ page, onSave, onBack }) {
             {error && <p role="alert" style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.accent, margin: "10px 0 0" }}>{error}</p>}
           </div>
         )}
-        {complete ? (
-          <div style={{ fontFamily: F.sans, fontSize: 16, fontWeight: 600, lineHeight: 1.35, color: C.ink }}>{page.title}</div>
-        ) : (
-          <>
-            <label htmlFor="fly-link-name" style={{ display: "block", fontFamily: F.sans, fontSize: 11, fontWeight: 600, letterSpacing: "0.12em", textTransform: "uppercase", color: C.muted, marginBottom: 6 }}>Name</label>
-            <input
-              id="fly-link-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="White ribbed tank"
-              className="focus-ring"
-              style={{ width: "100%", boxSizing: "border-box", padding: "10px 0", border: "none", borderBottom: `1px solid ${C.ink}`, borderRadius: 0, background: "transparent", fontFamily: F.sans, fontSize: 16, color: C.ink, outline: "none", marginBottom: 6 }}
-            />
-          </>
-        )}
+        <label htmlFor="fly-link-name" style={{ display: "block", fontFamily: F.sans, fontSize: 11, fontWeight: 600, letterSpacing: "0.12em", textTransform: "uppercase", color: C.muted, marginBottom: 6 }}>Name</label>
+        <input
+          id="fly-link-name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="White ribbed tank"
+          className="focus-ring"
+          style={{ width: "100%", boxSizing: "border-box", padding: "10px 0", border: "none", borderBottom: `1px solid ${C.ink}`, borderRadius: 0, background: "transparent", fontFamily: F.sans, fontSize: 16, color: C.ink, outline: "none", marginBottom: 6 }}
+        />
         <div style={{ fontFamily: F.sans, fontSize: 13.5, color: C.muted, marginTop: 4 }}>{facts}</div>
       </div>
       <div style={{ padding: `14px 18px calc(14px + env(safe-area-inset-bottom))`, borderTop: `1px solid ${C.line}`, background: C.canvas, position: "sticky", bottom: 0 }}>
@@ -3602,6 +3601,9 @@ function LinkResult({ page, onSave, onBack }) {
   );
 }
 
+// One garment, full screen. Naming is optional — most people won't, and a
+// wardrobe of unnamed photos is still a wardrobe. Category is what packing
+// needs, so that's the thing the sheet actually pushes.
 function GarmentDetail({ garment, onClose, onSave, onRemove }) {
   const [name, setName] = useState(garment.name || "");
   const [kind, setKind] = useState(garment.kind || "");

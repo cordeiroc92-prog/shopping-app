@@ -1,4 +1,5 @@
 import { normalizeCategory, resolveColour, inferClimate } from "./scoring.js";
+import { siteFromUrl } from "./affiliate.js";
 
 /* ---------------------------------------------------
    DORMANT — kept intentionally, not dead code.
@@ -50,6 +51,23 @@ export function nameFromLink(url) {
   return "";
 }
 
+// "Trench coat - Wikipedia" → "Trench coat". The tail goes only when it IS the
+// site's own name: a separator alone proves nothing, and "Wool coat - Navy"
+// has to keep its colour.
+export function withoutSiteName(title, siteName, url) {
+  if (!title) return title;
+  const at = Math.max(...[" - ", " | ", " – "].map((sep) => title.lastIndexOf(sep)));
+  if (at <= 0) return title;
+  const plain = (s) => (s || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  // en.wikipedia.org → "wikipedia.org" and "wikipedia"; shop.co.uk keeps three.
+  const labels = siteFromUrl(url).split(".");
+  const suffix = /^(co|com|org|net|ac|gov|edu)$/.test(labels.at(-2)) && labels.at(-1).length === 2 ? 2 : 1;
+  const domain = labels.slice(-suffix - 1);
+  const tail = plain(title.slice(at + 3));
+  const own = [siteName, domain.join("."), domain[0]].map(plain).filter(Boolean);
+  return own.includes(tail) ? title.slice(0, at).trim() : title;
+}
+
 // Why a page couldn't be read, when the link itself is fine. Plenty of shops
 // turn away every automated reader. We don't disguise ourselves to get past
 // that; the person finishes the piece by hand and the link is kept.
@@ -59,7 +77,8 @@ const UNREADABLE = {
   timeout: "This shop didn't answer us.",
   unreachable: "This shop didn't answer us.",
   redirects: "This shop doesn't let us read its pages.",
-  gone: "That page isn't there any more.",
+  // Some shops answer 404 to readers they don't like, so it proves nothing.
+  gone: "We couldn't open that page. The link may be wrong, or the shop may be turning us away.",
   empty: "That page doesn't say what it's selling.",
 };
 
@@ -86,7 +105,7 @@ export async function unfurlLink(input) {
     if (!data.title) reason = "empty";
     else if (BOT_CHECK.test(data.title)) reason = "refused";
   }
-  if (r.ok && !reason) return data;
+  if (r.ok && !reason) return { ...data, title: withoutSiteName(data.title, data.siteName, data.url) };
   if (!Object.hasOwn(UNREADABLE, reason ?? "")) throw new Error(data?.message || failed);
   return { title: nameFromLink(url), image: null, price: null, currency: null, siteName: null, url, note: UNREADABLE[reason] };
 }

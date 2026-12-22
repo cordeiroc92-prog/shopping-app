@@ -110,7 +110,7 @@ let patched = source
 // functions and data tables are imported from their own modules below.
 patched += `
 export { MatchCard, ShopTheLook, FeedScreen, ShelfScreen, ClosetScreen, TripPlannerScreen,
-         Gateway, SetNewPassword, GarmentDetail, LinkResult, TABS, C };
+         Gateway, SetNewPassword, GarmentDetail, AddByLink, LinkResult, TABS, C };
 `;
 
 const { transform } = await import("esbuild");
@@ -135,6 +135,42 @@ const A = {
   ...(await import(srcUrl("engine/api.js"))),
 };
 const render = (Comp, props = {}) => renderToStaticMarkup(React.createElement(Comp, props));
+
+// Runs one component with working state, so a check can press its buttons.
+// Static markup only ever shows the first render. Covers useState and useRef.
+function mount(Comp, props = {}) {
+  const slots = [];
+  const internals = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED.ReactCurrentDispatcher;
+  const all = () => {
+    let n = 0;
+    const slot = (init) => { const i = n++; if (!(i in slots)) slots[i] = init(); return i; };
+    const before = internals.current;
+    internals.current = {
+      useState: (init) => {
+        const i = slot(() => (typeof init === "function" ? init() : init));
+        return [slots[i], (v) => { slots[i] = typeof v === "function" ? v(slots[i]) : v; }];
+      },
+      useRef: (init) => slots[slot(() => ({ current: init }))],
+    };
+    let tree;
+    try { tree = Comp(props); } finally { internals.current = before; }
+    const out = [];
+    const walk = (node) => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (!node?.props) return;
+      out.push(node);
+      walk(node.props.children);
+    };
+    walk(tree);
+    return out;
+  };
+  const words = (node) => [node].flat(Infinity).map((c) => (c?.props ? words(c.props.children) : typeof c === "string" ? c : "")).join("");
+  return {
+    find: (test) => all().find(test),
+    byId: (id) => all().find((e) => e.props.id === id),
+    button: (label) => all().find((e) => e.type === "button" && words(e).includes(label)),
+  };
+}
 
 /* ============================================================ 1. AFFILIATE */
 
@@ -924,6 +960,7 @@ const blank = { title: null, image: null, price: null, currency: null, siteName:
 const refusedPage = await lookUp(DRESS, 502, { error: "refused", message: "no" });
 const others = {
   timeout: await lookUp(DRESS, 504, { error: "timeout" }),
+  gone: await lookUp(DRESS, 502, { error: "gone" }),
   empty: await lookUp(DRESS, 200, blank),
   botCheck: await lookUp(DRESS, 200, { ...blank, title: "Access Denied" }),
   blocked: await lookUp("http://10.0.0.1/a-b", 400, { error: "blocked", message: "That address can't be used." }),
@@ -934,7 +971,7 @@ check("a shop that refuses us still leaves a piece you can finish", () => {
   const { note, ...rest } = refusedPage;
   ok(note, "no explanation");
   eq(rest, { ...blank, title: "Ribbed midi dress" });
-  for (const k of ["timeout", "empty", "botCheck"]) eq([others[k].title, !!others[k].note], ["Ribbed midi dress", true], k);
+  for (const k of ["timeout", "gone", "empty", "botCheck"]) eq([others[k].title, !!others[k].note], ["Ribbed midi dress", true], k);
   eq([others.read.title, others.read.note], ["Tank", undefined], "a readable page");
   const g = A.garmentFromLink("x", { ...refusedPage, image: cameraGarment.photo });
   eq([g.photo, g.price, A.buyLinkFor(g)], [cameraGarment.photo, null, { url: DRESS, tracked: false, exact: true }], "the saved piece");
@@ -942,12 +979,69 @@ check("a shop that refuses us still leaves a piece you can finish", () => {
 check("a bad or private address is still an error, not a piece", () => {
   eq([others.blocked.threw, others.noSite.threw], ["That address can't be used.", "Couldn't find that site."]);
 });
-check("the fallback asks for a name and photo, and shows no price", () => {
+// Paste a link, look it up, press "Use a different link".
+const sheet = mount(A.AddByLink);
+const paste = async (link, status, body) => {
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: status === 200, status, json: async () => body });
+  try {
+    sheet.byId("fly-link").props.onChange({ target: { value: link } });
+    await sheet.find((e) => e.type === "form").props.onSubmit({ preventDefault() {} });
+  } finally { globalThis.fetch = real; }
+};
+const result = () => sheet.find((e) => e.type === A.LinkResult);
+const errorShown = () => sheet.find((e) => e.props.role === "status").props.children;
+const recovery = {};
+await paste("nope", 400, { error: "bad_url", message: "Not a link." });
+recovery.failed = [errorShown(), !!result()];
+for (const [k, status, body] of [["read", 200, { ...blank, title: "Tank", image: "https://x.example/a.jpg" }], ["gone", 502, { error: "gone" }]]) {
+  await paste(DRESS, status, body);
+  const shown = result();
+  recovery[k] = [shown?.props.page.title];
+  mount(A.LinkResult, shown.props).button("Use a different link").props.onClick();
+  recovery[k].push(!!result(), sheet.byId("fly-link").props.value, errorShown());
+}
+check('"use a different link" leaves the URL field empty', () => {
+  eq(recovery.failed, ["Not a link.", false], "a bad link");
+  eq(recovery.read, ["Tank", false, "", ""], "title, result still open, URL, error after a read page");
+  eq(recovery.gone, ["Ribbed midi dress", false, "", ""], "the same after a page we couldn't open");
+});
+const readPage = { ...blank, title: "Tank", image: "https://x.example/a.jpg", price: 5, currency: "GBP" };
+check("a page we read in full still gives an editable name", () => {
+  const saved = [];
+  const form = mount(A.LinkResult, { page: readPage, onSave: (g) => saved.push(g) });
+  const input = form.byId("fly-link-name");
+  eq([input?.type, input?.props.value, !!input?.props.readOnly], ["input", "Tank", false]);
+  input.props.onChange({ target: { value: "  White tank " } });
+  form.button("Add to closet").props.onClick();
+  eq([saved[0].name, saved[0].photo, saved[0].price, saved[0].linkUrl], ["White tank", readPage.image, 5, DRESS], "what was saved");
+});
+check("saving needs a name, whether or not the page was read", () => {
+  for (const [k, page] of [["read", readPage], ["refused", refusedPage], ["refused, with a photo", { ...refusedPage, image: cameraGarment.photo }]]) {
+    const form = mount(A.LinkResult, { page });
+    const off = [form.button("Add to closet").props.disabled];
+    for (const value of ["", "   ", "Tank"]) {
+      form.byId("fly-link-name").props.onChange({ target: { value } });
+      off.push(form.button("Add to closet").props.disabled);
+    }
+    eq(off, [false, true, true, false], k);
+  }
+});
+const wiki = await lookUp("https://en.wikipedia.org/wiki/Trench_coat", 200, { ...blank, title: "Trench coat - Wikipedia", url: "https://en.wikipedia.org/wiki/Trench_coat" });
+check("a title loses its tail only when the tail is the site's name", () => {
+  const t = (title, siteName = null, url = PAGE) => A.withoutSiteName(title, siteName, url);
+  eq(wiki.title, "Trench coat", "through the real lookup");
+  eq(t("Wool coat - Navy"), "Wool coat - Navy", "a colour");
+  eq(t("Wool coat - Navy", "Old Navy", "https://oldnavy.gap.com/x"), "Wool coat - Navy", "a colour that is part of the site's name");
+  eq([t("Tank | Shop & Co", "Shop & Co"), t("Tank – asos.com", null, "https://www.asos.com/x"), t("Tank | Next", null, "https://www.next.co.uk/x")], ["Tank", "Tank", "Tank"]);
+  eq([t("Tank | White | Everlane", "Everlane"), t("Tank-Shop", "Shop"), t(" - Shop", "Shop"), t(null)], ["Tank | White", "Tank-Shop", " - Shop", null]);
+});
+check("the form asks for what's missing and never for a price", () => {
   const manual = render(A.LinkResult, { page: refusedPage });
   ok(/value="Ribbed midi dress"/.test(manual) && /type="file"/.test(manual), "name or photo input missing");
   ok(!/[$£€]\d/.test(manual), "a price appeared from nowhere");
-  const read = render(A.LinkResult, { page: { ...blank, title: "Tank", image: "https://x.example/a.jpg", price: 5, currency: "GBP" } });
-  ok(!/<input/.test(read) && read.includes("£5.00"), "a page we read in full shouldn't ask for anything");
+  const read = render(A.LinkResult, { page: readPage });
+  ok(!/type="file"/.test(read) && read.includes("£5.00"), "a page we read in full should show its price and need no photo");
 });
 check("names come from the words in a link, never its ids", () => {
   const n = (path) => A.nameFromLink("https://shop.example" + path);

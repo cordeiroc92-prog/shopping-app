@@ -131,7 +131,7 @@ function requestOnce(u, { policy, signal, accept, typeOk, typeError, maxBytes, o
       }
       if (status < 200 || status >= 300) {
         res.destroy();
-        if (status === 404 || status === 410) return reject(new FetchError(502, "gone", "That page isn't there any more."));
+        if (status === 404 || status === 410) return reject(new FetchError(502, "gone", "Couldn't open that page. The link may be wrong, or the site may be turning us away."));
         return reject(new FetchError(502, "refused", "That site wouldn't let us read it."));
       }
       const type = String(headers["content-type"] || "");
