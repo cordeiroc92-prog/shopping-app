@@ -110,7 +110,7 @@ let patched = source
 // functions and data tables are imported from their own modules below.
 patched += `
 export { MatchCard, ShopTheLook, FeedScreen, ShelfScreen, ClosetScreen, TripPlannerScreen,
-         Gateway, SetNewPassword, GarmentDetail, TABS, C };
+         Gateway, SetNewPassword, GarmentDetail, LinkResult, TABS, C };
 `;
 
 const { transform } = await import("esbuild");
@@ -912,6 +912,50 @@ check("a javascript: link never becomes an href", () => {
   const bad = { ...linkGarment, linkUrl: "javascript:alert(1)" };
   eq(A.hasRealPrice(bad), false, "hasRealPrice");
   ok(!/javascript:/.test(render(A.GarmentDetail, { garment: bad })), "javascript: URL rendered");
+});
+// The app's own lookup, with only the network replaced.
+const lookUp = async (link, status, body) => {
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: status === 200, status, json: async () => body });
+  try { return await A.unfurlLink(link); } catch (err) { return { threw: err.message }; } finally { globalThis.fetch = real; }
+};
+const DRESS = "https://www.zara.com/us/en/ribbed-midi-dress-p03067310.html";
+const blank = { title: null, image: null, price: null, currency: null, siteName: null, url: DRESS };
+const refusedPage = await lookUp(DRESS, 502, { error: "refused", message: "no" });
+const others = {
+  timeout: await lookUp(DRESS, 504, { error: "timeout" }),
+  empty: await lookUp(DRESS, 200, blank),
+  botCheck: await lookUp(DRESS, 200, { ...blank, title: "Access Denied" }),
+  blocked: await lookUp("http://10.0.0.1/a-b", 400, { error: "blocked", message: "That address can't be used." }),
+  noSite: await lookUp("https://nope.example/a-b", 502, { error: "no_site", message: "Couldn't find that site." }),
+  read: await lookUp(PAGE, 200, { ...blank, title: "Tank", url: PAGE }),
+};
+check("a shop that refuses us still leaves a piece you can finish", () => {
+  const { note, ...rest } = refusedPage;
+  ok(note, "no explanation");
+  eq(rest, { ...blank, title: "Ribbed midi dress" });
+  for (const k of ["timeout", "empty", "botCheck"]) eq([others[k].title, !!others[k].note], ["Ribbed midi dress", true], k);
+  eq([others.read.title, others.read.note], ["Tank", undefined], "a readable page");
+  const g = A.garmentFromLink("x", { ...refusedPage, image: cameraGarment.photo });
+  eq([g.photo, g.price, A.buyLinkFor(g)], [cameraGarment.photo, null, { url: DRESS, tracked: false, exact: true }], "the saved piece");
+});
+check("a bad or private address is still an error, not a piece", () => {
+  eq([others.blocked.threw, others.noSite.threw], ["That address can't be used.", "Couldn't find that site."]);
+});
+check("the fallback asks for a name and photo, and shows no price", () => {
+  const manual = render(A.LinkResult, { page: refusedPage });
+  ok(/value="Ribbed midi dress"/.test(manual) && /type="file"/.test(manual), "name or photo input missing");
+  ok(!/[$£€]\d/.test(manual), "a price appeared from nowhere");
+  const read = render(A.LinkResult, { page: { ...blank, title: "Tank", image: "https://x.example/a.jpg", price: 5, currency: "GBP" } });
+  ok(!/<input/.test(read) && read.includes("£5.00"), "a page we read in full shouldn't ask for anything");
+});
+check("names come from the words in a link, never its ids", () => {
+  const n = (path) => A.nameFromLink("https://shop.example" + path);
+  eq(n("/us/asos-design/asos-design-midi-dress-in-black/prd/203456789?x=1"), "Asos design midi dress in black");
+  eq(n("/p/womens-leggings/Align-Pant-2/_/prod2020012"), "Align Pant 2");
+  eq(n("/Ribcage-Straight-Jeans/dp/B08XYZ1234"), "Ribcage Straight Jeans");
+  eq(n("/robe-c%C3%B4tel%C3%A9e/123"), "Robe côtelée");
+  eq([n("/en-us/productpage.0970819001.html"), n("/us/en/products/E422992-000/00"), n("/"), n("/%E0%A4%A"), A.nameFromLink("nope")], ["", "", "", "", ""]);
 });
 check("an unknown currency is not shown as dollars", () => eq(A.formatPrice(24.5, null), "24.50"));
 check("link photos go through /api/image and camera photos don't", () => {

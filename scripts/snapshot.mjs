@@ -76,7 +76,7 @@ let patched = source
 
 patched += `
 export { TripPlannerScreen, FeedScreen, ClosetScreen, ShelfScreen, ShopTheLook,
-         GarmentDetail, Gateway, SetNewPassword, MatchCard };
+         GarmentDetail, LinkResult, Gateway, SetNewPassword, MatchCard };
 `;
 
 const { transform } = await import("esbuild");
@@ -149,6 +149,8 @@ const snapshots = [
   ["ShopTheLook-search",          A.ShopTheLook,       { item: searchItem, liked }],
   ["GarmentDetail",               A.GarmentDetail,     { garment: garments[0] }],
   ["GarmentDetail-link",          A.GarmentDetail,     { garment: { id: "g4", name: "Ribbed tank", photo: "https://cdn.shop.example/a.jpg", linkUrl: "https://shop.example/p/1", price: 24.5, currency: "GBP" } }],
+  ["LinkResult",                  A.LinkResult,        { page: { title: "Ribbed tank", image: "https://cdn.shop.example/a.jpg", price: 24.5, currency: "GBP", siteName: "Shop", url: "https://shop.example/p/1" } }],
+  ["LinkResult-refused",          A.LinkResult,        { page: { title: "Ribbed midi dress", image: null, price: null, currency: null, siteName: null, url: "https://shop.example/ribbed-midi-dress", note: "This shop doesn't let us read its pages." } }],
   ["Gateway",                     A.Gateway,           { onEnter: noop }],
   ["SetNewPassword",              A.SetNewPassword,    { onDone: noop }],
   ["MatchCard",                   A.MatchCard,         { item: searchItem, factors: [{ detail: "matches 2 pieces on your board", weight: 1.6 }], index: 0 }],

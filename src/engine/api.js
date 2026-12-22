@@ -29,8 +29,48 @@ export function garmentPhotoSrc(photo) {
   return /^https?:\/\//i.test(photo || "") ? `/api/image?url=${encodeURIComponent(photo)}` : photo;
 }
 
+// A name to start from when the page itself can't be read, taken from the words
+// in its address: /us/en/ribbed-midi-dress-p0306731.html → "Ribbed midi dress".
+// Empty when the address has no words, only ids. Always editable, never final.
+export function nameFromLink(url) {
+  let segments;
+  try { segments = new URL(url).pathname.split("/"); } catch { return ""; }
+  for (const segment of segments.reverse()) {
+    let s = segment;
+    try { s = decodeURIComponent(segment); } catch {}
+    if (/^[a-z]{2}[-_][a-z]{2}$/i.test(s)) continue; // a locale: en-us
+    const words = s
+      .replace(/\.[a-z]{2,5}$/i, "")
+      .split(/[-_+\s]+/)
+      .filter((w) => w && !/\d{4}|^[a-z]+\d{2,}/i.test(w)); // product ids
+    if (words.filter((w) => /^\p{L}{2,}/u.test(w)).length < 2) continue;
+    const name = words.join(" ").slice(0, 120);
+    return name[0].toUpperCase() + name.slice(1);
+  }
+  return "";
+}
+
+// Why a page couldn't be read, when the link itself is fine. Plenty of shops
+// turn away every automated reader. We don't disguise ourselves to get past
+// that; the person finishes the piece by hand and the link is kept.
+// Anything not listed (a bad or private address, not a web page) is an error.
+const UNREADABLE = {
+  refused: "This shop doesn't let us read its pages.",
+  timeout: "This shop didn't answer us.",
+  unreachable: "This shop didn't answer us.",
+  redirects: "This shop doesn't let us read its pages.",
+  gone: "That page isn't there any more.",
+  empty: "That page doesn't say what it's selling.",
+};
+
+// Some shops answer "200 OK" with a bot check instead of the product.
+const BOT_CHECK = /^(access (to this page has been )?denied|just a moment|attention required|robot check|are you a (human|robot)|pardon our interruption|security check|verify you are human)/i;
+
 // Reads a product page through our own serverless function (api/unfurl.js).
 // Same origin, so unlike the calls below it doesn't use API_BASE.
+// Returns { title, image, price, currency, siteName, url }, nulls where
+// unknown. If the page couldn't be read there is also a `note` saying why, and
+// the title is only a suggestion. No price is ever suggested.
 export async function unfurlLink(input) {
   const typed = input.trim();
   const url = /^[a-z][a-z\d+.-]*:/i.test(typed) ? typed : `https://${typed}`;
@@ -40,8 +80,15 @@ export async function unfurlLink(input) {
     r = await fetch(`/api/unfurl?url=${encodeURIComponent(url)}`);
     data = await r.json();
   } catch { throw new Error(failed); }
-  if (!r.ok) throw new Error(data?.message || failed);
-  return data; // { title, image, price, currency, siteName, url }, nulls where unknown
+
+  let reason = r.ok ? null : data?.error;
+  if (r.ok && !data.image) {
+    if (!data.title) reason = "empty";
+    else if (BOT_CHECK.test(data.title)) reason = "refused";
+  }
+  if (r.ok && !reason) return data;
+  if (!Object.hasOwn(UNREADABLE, reason ?? "")) throw new Error(data?.message || failed);
+  return { title: nameFromLink(url), image: null, price: null, currency: null, siteName: null, url, note: UNREADABLE[reason] };
 }
 
 /* ---------------------------------------------------

@@ -92,7 +92,7 @@ export function assertAllowedUrl(raw, base, policy = PUBLIC_WEB) {
 function guardedLookup(policy) {
   return (hostname, options, cb) => {
     dns.lookup(hostname, { family: options.family || 0, all: true }, (err, addresses) => {
-      if (err) return cb(new FetchError(502, "unreachable", "Couldn't find that site."));
+      if (err) return cb(new FetchError(502, "no_site", "Couldn't find that site. Check the link and try again."));
       // One private answer among public ones is an attack, not a typo.
       if (addresses.length === 0 || !addresses.every((a) => policy.addressOk(a.address))) return cb(refuse());
       if (options.all) return cb(null, addresses);
@@ -131,6 +131,7 @@ function requestOnce(u, { policy, signal, accept, typeOk, typeError, maxBytes, o
       }
       if (status < 200 || status >= 300) {
         res.destroy();
+        if (status === 404 || status === 410) return reject(new FetchError(502, "gone", "That page isn't there any more."));
         return reject(new FetchError(502, "refused", "That site wouldn't let us read it."));
       }
       const type = String(headers["content-type"] || "");

@@ -3453,7 +3453,6 @@ function AddByLink({ onClose, onSave }) {
     setError("");
     try {
       const found = await unfurlLink(link);
-      if (!found.title && !found.image) throw new Error("That page doesn't say what it's selling. Try the product's own page.");
       setPage(found);
     } catch (err) {
       setError(err.message);
@@ -3461,12 +3460,6 @@ function AddByLink({ onClose, onSave }) {
       setLoading(false);
     }
   };
-
-  const facts = page && [
-    page.price != null ? formatPrice(page.price, page.currency) : "No price found on the page",
-    page.siteName || siteFromUrl(page.url),
-  ].filter(Boolean).join(" · ");
-  const primary = { display: "block", width: "100%", textAlign: "center", background: C.ink, color: C.canvas, border: 0, fontFamily: F.sans, fontSize: 14, fontWeight: 600, padding: 16, borderRadius: 14 };
 
   return (
     <div className="fly-sheet" role="dialog" aria-label="Add by link" style={{ zIndex: 60, background: C.canvas }}>
@@ -3483,27 +3476,7 @@ function AddByLink({ onClose, onSave }) {
       </div>
 
       {page ? (
-        <>
-          <div style={{ padding: "10px 18px 18px", flex: 1 }}>
-            <div style={{ width: 180, aspectRatio: "3 / 4", background: C.wash, borderRadius: 14, overflow: "hidden", marginBottom: 14 }}>
-              {page.image ? (
-                <GarmentPhoto photo={page.image} alt={page.title || "Product"} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-              ) : (
-                <div style={{ height: "100%", display: "grid", placeItems: "center", color: C.muted, fontFamily: F.sans, fontSize: 11 }}>No photo</div>
-              )}
-            </div>
-            <div style={{ fontFamily: F.sans, fontSize: 16, fontWeight: 600, lineHeight: 1.35, color: C.ink }}>{page.title || "Untitled"}</div>
-            <div style={{ fontFamily: F.sans, fontSize: 13.5, color: C.muted, marginTop: 4 }}>{facts}</div>
-          </div>
-          <div style={{ padding: `14px 18px calc(14px + env(safe-area-inset-bottom))`, borderTop: `1px solid ${C.line}`, background: C.canvas, position: "sticky", bottom: 0 }}>
-            <button className="focus-ring" onClick={() => onSave(garmentFromLink(newGarmentId(), page))} style={{ ...primary, cursor: "pointer" }}>
-              Add to closet
-            </button>
-            <button className="focus-ring" onClick={() => setPage(null)} style={{ ...TEXT_LINK, display: "block", margin: "12px auto 0", cursor: "pointer", textDecoration: "underline" }}>
-              Use a different link
-            </button>
-          </div>
-        </>
+        <LinkResult page={page} onSave={onSave} onBack={() => setPage(null)} />
       ) : (
         <form onSubmit={look} style={{ padding: "0 18px 18px" }}>
           <label htmlFor="fly-link" style={{ display: "block", fontFamily: F.sans, fontSize: 14, color: C.muted, lineHeight: 1.5, marginBottom: 12 }}>
@@ -3524,7 +3497,7 @@ function AddByLink({ onClose, onSave }) {
             style={{ width: "100%", boxSizing: "border-box", padding: "10px 0", border: "none", borderBottom: `1px solid ${C.ink}`, borderRadius: 0, background: "transparent", fontFamily: F.sans, fontSize: 16, color: C.ink, outline: "none" }}
           />
           <p role="status" style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.accent, margin: "10px 0 0", minHeight: 19 }}>{error}</p>
-          <button type="submit" className="focus-ring" disabled={loading || !link.trim()} style={{ ...primary, marginTop: 10, cursor: loading ? "wait" : "pointer", opacity: loading || !link.trim() ? 0.5 : 1 }}>
+          <button type="submit" className="focus-ring" disabled={loading || !link.trim()} style={{ ...LINK_PRIMARY, marginTop: 10, cursor: loading ? "wait" : "pointer", opacity: loading || !link.trim() ? 0.5 : 1 }}>
             {loading ? "Reading the page…" : "Find it"}
           </button>
         </form>
@@ -3536,6 +3509,99 @@ function AddByLink({ onClose, onSave }) {
 // One garment, full screen. Naming is optional — most people won't, and a
 // wardrobe of unnamed photos is still a wardrobe. Category is what packing
 // needs, so that's the thing the sheet actually pushes.
+const LINK_PRIMARY = { display: "block", width: "100%", textAlign: "center", background: C.ink, color: C.canvas, border: 0, fontFamily: F.sans, fontSize: 14, fontWeight: 600, padding: 16, borderRadius: 14 };
+
+// What a link turned up, before it's saved. Whatever the page didn't give us,
+// the person can fill in: some shops refuse to be read at all, and that must
+// not be a dead end. The price is the exception. It is only ever the page's.
+function LinkResult({ page, onSave, onBack }) {
+  const fileRef = useRef(null);
+  const [name, setName] = useState(page.title || "");
+  const [photo, setPhoto] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const complete = !page.note && page.title && page.image;
+  const shown = photo || page.image;
+  const ready = !busy && Boolean(name.trim() || shown);
+  const facts = [
+    page.price != null ? formatPrice(page.price, page.currency) : page.note ? null : "No price found on the page",
+    page.siteName || siteFromUrl(page.url),
+  ].filter(Boolean).join(" · ");
+
+  const pickPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    setError("");
+    try {
+      setPhoto(await resizePhotoFile(file));
+    } catch (err) {
+      setError(err.message || "That photo couldn't be added.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div style={{ padding: "10px 18px 18px", flex: 1 }}>
+        {page.note && (
+          <p role="status" style={{ fontFamily: F.sans, fontSize: 14, lineHeight: 1.5, color: C.muted, margin: "0 0 18px" }}>
+            {page.note} Add the details yourself and we'll keep the link.
+          </p>
+        )}
+        <div style={{ width: 180, aspectRatio: "3 / 4", background: C.wash, borderRadius: 14, overflow: "hidden", marginBottom: 14 }}>
+          {shown ? (
+            <GarmentPhoto key={shown} photo={shown} alt={name || "Product"} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+          ) : (
+            <div style={{ height: "100%", display: "grid", placeItems: "center", color: C.muted, fontFamily: F.sans, fontSize: 11 }}>No photo</div>
+          )}
+        </div>
+        {!page.image && (
+          <div style={{ marginBottom: 20 }}>
+            <input ref={fileRef} type="file" accept="image/*" onChange={pickPhoto} style={{ display: "none" }} aria-hidden="true" tabIndex={-1} />
+            <button className="focus-ring" disabled={busy} onClick={() => fileRef.current && fileRef.current.click()} style={{ ...CHIP, cursor: busy ? "wait" : "pointer" }}>
+              <Plus size={12} /> {busy ? "Adding…" : photo ? "Change photo" : "Add a photo or screenshot"}
+            </button>
+            {error && <p role="alert" style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.accent, margin: "10px 0 0" }}>{error}</p>}
+          </div>
+        )}
+        {complete ? (
+          <div style={{ fontFamily: F.sans, fontSize: 16, fontWeight: 600, lineHeight: 1.35, color: C.ink }}>{page.title}</div>
+        ) : (
+          <>
+            <label htmlFor="fly-link-name" style={{ display: "block", fontFamily: F.sans, fontSize: 11, fontWeight: 600, letterSpacing: "0.12em", textTransform: "uppercase", color: C.muted, marginBottom: 6 }}>Name</label>
+            <input
+              id="fly-link-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="White ribbed tank"
+              className="focus-ring"
+              style={{ width: "100%", boxSizing: "border-box", padding: "10px 0", border: "none", borderBottom: `1px solid ${C.ink}`, borderRadius: 0, background: "transparent", fontFamily: F.sans, fontSize: 16, color: C.ink, outline: "none", marginBottom: 6 }}
+            />
+          </>
+        )}
+        <div style={{ fontFamily: F.sans, fontSize: 13.5, color: C.muted, marginTop: 4 }}>{facts}</div>
+      </div>
+      <div style={{ padding: `14px 18px calc(14px + env(safe-area-inset-bottom))`, borderTop: `1px solid ${C.line}`, background: C.canvas, position: "sticky", bottom: 0 }}>
+        <button
+          className="focus-ring"
+          disabled={!ready}
+          onClick={() => onSave(garmentFromLink(newGarmentId(), { ...page, title: name.trim(), image: shown }))}
+          style={{ ...LINK_PRIMARY, cursor: ready ? "pointer" : "default", opacity: ready ? 1 : 0.5 }}
+        >
+          Add to closet
+        </button>
+        <button className="focus-ring" onClick={onBack} style={{ ...TEXT_LINK, display: "block", margin: "12px auto 0", cursor: "pointer", textDecoration: "underline" }}>
+          Use a different link
+        </button>
+      </div>
+    </>
+  );
+}
+
 function GarmentDetail({ garment, onClose, onSave, onRemove }) {
   const [name, setName] = useState(garment.name || "");
   const [kind, setKind] = useState(garment.kind || "");
