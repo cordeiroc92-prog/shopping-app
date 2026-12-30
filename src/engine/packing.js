@@ -1,4 +1,5 @@
 import { OCCASIONS } from "../data/packing-rows.js";
+import { addDays } from "./api.js";
 
 // Rendered as a sentence on the trip header. One occasion shows its note,
 // because "Dinner plans · one nicer look" says what will change; several would
@@ -176,6 +177,52 @@ export function essentialShows(item, conditions, coastalDays, tripDays) {
   return true;
 }
 
+// The whole trip's weather as one run of days, from each stop's own reply.
+// Far-off trips get last year's weather with last year's dates, so days are
+// dated from the stop's start, and `typical` says it isn't a forecast.
+// segments: [{ label, start, lat, weather }], weather as the planner caches it.
+export function tripForecast(segments) {
+  const out = { days: [], typical: false, loading: false, failed: [], unplaced: [] };
+  for (const s of segments) {
+    if (s.lat == null) out.unplaced.push(s.label);
+    else if (!s.weather || s.weather === "loading") out.loading = true;
+    else if (s.weather === "error") out.failed.push(s.label);
+    else {
+      if (s.weather.source === "seasonal") out.typical = true;
+      s.weather.days.forEach((d, i) => out.days.push({ ...d, date: addDays(s.start, i), city: s.label }));
+    }
+  }
+  return out;
+}
+
+export function conditionsFrom({ days, typical }) {
+  if (days.length === 0) return null;
+  const his = days.map((d) => d.hi);
+  return {
+    maxHi: Math.max(...his),
+    minLo: Math.min(...days.map((d) => d.lo)),
+    avgHi: Math.round(his.reduce((a, b) => a + b, 0) / his.length),
+    rainDays: days.filter((d) => d.icon === "rain").length,
+    sunDays: days.filter((d) => d.icon === "sun").length,
+    typical,
+  };
+}
+
+// A saved trip keeps only what the person did to each row; everything else
+// comes from today's list, so a trip saved earlier gains rows added since. A
+// trip that's over doesn't: it's a record of what they took.
+const ROW_CHOICES = ["packed", "pieces", "haveQty", "out"];
+export function mergeRows(saved, current, isOver = false) {
+  if (!Array.isArray(saved)) return current;
+  const mine = new Map(saved.map((r) => [r.id, r]));
+  const known = new Set(current.map((r) => r.id));
+  const rows = current.filter((r) => mine.has(r.id) || !isOver).map((r) => {
+    const s = mine.get(r.id) || {};
+    return { ...r, ...Object.fromEntries(ROW_CHOICES.filter((k) => s[k] !== undefined).map((k) => [k, s[k]])) };
+  });
+  return [...rows, ...saved.filter((r) => !known.has(r.id))];
+}
+
 // Decides whether an item is relevant and how many to bring, from REAL weather.
 // Previously these were hardcoded arrays; now conditions come from the API, so
 // suggestions change with the actual forecast.
@@ -215,7 +262,7 @@ export function recommendFor(item, conditions, legs, tripDays, occasions) {
     return { show: true, qty, reason: item.reason };
   }
 
-  const { maxHi, minLo, rainDays, sunDays } = conditions;
+  const { maxHi, minLo, rainDays, sunDays, typical } = conditions;
 
   if (item.warmMin != null && maxHi < item.warmMin) return { show: false };
   if (item.coolMax != null && minLo > item.coolMax) return { show: false };
@@ -226,12 +273,13 @@ export function recommendFor(item, conditions, legs, tripDays, occasions) {
   if (item.coastal && coastalDays === 0 && !beachPlans) return { show: false };
 
   let reason = item.reason;
-  if (item.why === "rain") reason = `rain forecast on ${rainDays} ${rainDays === 1 ? "day" : "days"}`;
+  if (item.why === "rain") reason = typical ? `usually about ${rainDays} rainy ${rainDays === 1 ? "day" : "days"}` : `rain forecast on ${rainDays} ${rainDays === 1 ? "day" : "days"}`;
   else if (item.why === "coastal") reason = coastalDays > 0
     ? `${coastalDays} coastal ${coastalDays === 1 ? "day" : "days"}, up to ${maxHi}°C`
     : `beach days planned, up to ${maxHi}°C`;
   else if (item.why === "warm") reason = `warm days up to ${maxHi}°C`;
   else if (item.why === "cool") reason = `lows around ${minLo}°C`;
 
-  return { show: true, qty, reason };
+  const fewer = item.fewerIfWarm && (conditions.avgHi ?? maxHi) >= 22;
+  return { show: true, qty: fewer ? item.qtyMin : qty, reason: fewer ? "for cooler evenings" : reason };
 }

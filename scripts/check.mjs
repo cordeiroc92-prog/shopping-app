@@ -110,7 +110,7 @@ let patched = source
 // functions and data tables are imported from their own modules below.
 patched += `
 export { MatchCard, ShopTheLook, FeedScreen, ShelfScreen, ClosetScreen, TripPlannerScreen,
-         Gateway, SetNewPassword, GarmentDetail, AddByLink, LinkResult, TABS, C };
+         Gateway, SetNewPassword, GarmentDetail, AddByLink, LinkResult, PackRow, ItemSheet, WeatherStrip, TABS, C };
 `;
 
 const { transform } = await import("esbuild");
@@ -414,31 +414,44 @@ check("packed is DERIVED, never stored twice", () => {
   ok(/if \(it\.packed\) return true;/.test(source), "a manual tick no longer wins");
   ok(!/pieces: next, packed/.test(source), "packed is being stored from pieces again");
   // Everything that asks "is this packed" must go through it.
-  ok(/packFilter === "packed" \? hasPacked\(it\) : !isPacked\(it\)/.test(source), "the filter bypasses the derived helpers");
-  ok(/const packedCount = allItems\.filter\(hasPacked\)/.test(source), "the count bypasses hasPacked");
+  ok(/packFilter === "find" \? toFind\.includes\(it\) : !isPacked\(it\)/.test(source), "the filter bypasses the derived helper");
+  ok(/const packedCount = allItems\.filter\(isPacked\)/.test(source), "the count bypasses isPacked");
 });
 
-check("a part-packed row still shows under Packed", () => {
-  // One tank chosen from the closet is something you packed. A Packed tab that
-  // only shows finished rows makes adding it feel like it did nothing — while
-  // the tick and strike-through still wait for the row to be genuinely done.
-  ok(/const hasPacked = \(it\) => !!it\.packed \|\| \(it\.pieces \|\| \[\]\)\.length > 0;/.test(source),
-    "hasPacked is gone, so partial rows vanish from Packed");
-  ok(/aria-checked=\{isPacked\(item\)\}/.test(source), "the tick must stay on the stricter test");
-  ok(/opacity: isDnu\(item\.id\) \? 0\.4 : isPacked\(item\) \? 0\.45 : 1/.test(source),
-    "the strike-through must stay on the stricter test (plus DNU)");
+// One packing row, drawn on its own. `own` is what ownershipByRow says about it.
+const packRow = (own, props = {}) => {
+  const item = props.item || A.STARTER_SUGGESTED.find((i) => i.id === "s1");
+  return render(A.PackRow, { item, rec: { reason: "warm days" }, pieces: [], packed: false,
+    own: { need: 1, have: 0, missing: 0, unsure: false, question: { type: A.archetypeFor(item) }, ...own }, ...props });
+};
+check("a part-packed row isn't crossed off, and says how far along it is", () => {
+  // One tank chosen from the closet is something you packed, but the row isn't
+  // done: no tick, no strike-through, and it stays under "Not packed".
+  const html = packRow({ need: 4 }, { pieces: [{ id: "g1", colour: "#eee" }] });
+  ok(/1 of 4 picked from your closet/.test(html), "progress is missing");
+  ok(/aria-checked="false"/.test(html) && !/line-through/.test(html), "a half-packed row reads as done");
+  ok(/line-through/.test(packRow({ need: 4 }, { packed: true })), "a finished row isn't crossed off");
 });
 
-check("the two gaps stay in separate slots", () => {
-  // Shopping gap (what to buy) is ownership-driven and must not move when you
-  // pack; packing gap (what's still to go in the bag) counts down as you add.
-  // Sharing one slot made the number jump from "5 more needed" to "6 more to
-  // pack" after packing one item.
-  ok(/\{covered \? "packed" : `\$\{gap\} more needed`\}/.test(source), "the shopping counter changed shape");
-  ok(/toPack === 0 \? "all packed" : `\$\{toPack\} still to pack`/.test(source), "the packing countdown is gone");
-  ok(/const toPack = Math\.max\(0, needed - chosenPieces\.length\)/.test(source), "toPack is no longer piece-driven");
+check("what to buy and what to pack stay separate", () => {
+  // What to find is ownership-driven and must not move when you pack; picked
+  // pieces count up on their own line. Sharing one number once made it jump
+  // from "5 more needed" to "6 more to pack" after packing one item.
+  const own = { need: 4, have: 1, missing: 3 };
+  ok(/Find 3</.test(packRow(own)), "the gap is gone");
+  const html = packRow(own, { pieces: [{ id: "g1" }, { id: "g2" }] });
+  ok(/Find 3</.test(html) && /2 of 4 picked/.test(html), "choosing pieces moved the number to find");
 });
 
+// The whole planner, opened on a saved trip. Static, so no forecast arrives and
+// only the rows that never wait for one are listed.
+function plannerWith(trip, garments = [], wardrobe = []) {
+  const saved = { v: 1, startDate: "2099-01-01", endDate: "2099-01-05", countries: [{ id: "c", name: "Austria", nights: 4 }],
+    legs: [{ id: "l", city: "Vienna", country: "Austria", lat: 48, lon: 16, nights: 4 }], ...trip };
+  const before = globalThis.localStorage;
+  globalThis.localStorage = { ...before, getItem: (k) => (k === "fly_trip_v1" ? JSON.stringify(saved) : null) };
+  try { return render(A.TripPlannerScreen, { pins: [], wardrobe, setWardrobe() {}, garments }); } finally { globalThis.localStorage = before; }
+}
 check("nothing in your closet is refused", () => {
   // A packing list that won't let you pack your own shoes has the relationship
   // backwards. FLY's list is a suggestion, not a whitelist — anything with no
@@ -446,32 +459,24 @@ check("nothing in your closet is refused", () => {
   ok(!/disabled=\{!row\}/.test(source), "the closet picker disables unmatched garments again");
   ok(/setExtras\(\(cur\) => \(cur\.includes\(g\.id\) \? cur\.filter/.test(source),
     "unmatched garments no longer route to extras");
-  ok(/packFilter !== "needed" && extraPieces\.map/.test(source),
+  ok(/>Sun top</.test(plannerWith({ extras: ["x1"] }, [{ id: "x1", name: "Sun top", category: "tops" }])),
     "extras have nowhere to appear in the packing list");
 });
 
 check("extras are counted, not invisible", () => {
-  // The Packed tab read "Packed 0" directly above a shoe the user had just
-  // packed, with "Nothing packed yet." between them. Three contradictions of
-  // the same fact.
-  ok(/allItems\.filter\(hasPacked\)\.length \+ extras\.length/.test(source), "Packed excludes extras again");
-  ok(/n: allItems\.length \+ extras\.length/.test(source), "All excludes extras again");
-  ok(/!\(packFilter === "packed" && extraPieces\.length > 0\)/.test(source),
-    "'Nothing packed yet' can appear above a packed extra again");
-  // Needed must stay row-only: nothing asked for an extra.
-  ok(/const neededCount = allItems\.filter\(\(i\) => !isPacked\(i\)\)\.length;/.test(source),
-    "Needed is no longer row-only");
+  // The Packed count read 0 directly above a shoe the user had just packed.
+  const count = (html) => /<b>(\d+) of (\d+)<\/b> packed/.exec(html).slice(1).map(Number);
+  const [packed, total] = count(plannerWith({}));
+  eq(packed, 0);
+  eq(count(plannerWith({ extras: ["x1"] }, [{ id: "x1", name: "Sun top", category: "tops" }])), [1, total + 1]);
 });
 
 check("an extra reads as a packed item, not decoration", () => {
-  // First a bare thumbnail grid (looked like an illustration), then its own
-  // titled section (looked like a different concept). It's a packing list
-  // item, so it's an ordinary row at the end of the same list.
-  ok(!/also packing/.test(source), "extras have their own section again");
-  ok(/added from your closet/.test(source), "extras lost their attribution line");
-  ok(/is packed`\}/.test(source), "extras are no longer shown as ticked");
-  ok(/aria-label=\{`Remove \$\{g\.name \|\| "this piece"\} from the trip`\}/.test(source),
-    "extras are no longer removable");
+  // It's a packing list item, so it's an ordinary ticked row among the others.
+  const html = plannerWith({ extras: ["x1"] }, [{ id: "x1", name: "Sun top", category: "tops" }]);
+  ok(/Added from your closet/.test(html), "extras lost their attribution line");
+  ok(/aria-checked="true" aria-label="Sun top, packed"/.test(html), "extras are no longer shown as ticked");
+  ok(/aria-label="Remove Sun top from the trip"/.test(html), "extras are no longer removable");
 });
 
 check("extras and DNU persist with the trip", () => {
@@ -504,13 +509,14 @@ check("the review prompt waits until the trip is over", () => {
 check("DNU controls only appear in review mode", () => {
   // Otherwise every row carries a control that's meaningless for 90% of a
   // trip's life.
-  ok(/\{reviewing && \(/.test(source), "DNU controls are no longer gated on review mode");
+  ok(!/Didn&#x27;t use/.test(packRow({})), "DNU shows while still packing");
+  ok(/Didn&#x27;t use/.test(packRow({}, { reviewing: true })), "DNU is missing from review mode");
 });
 
 check("DNU covers extras too, not just suggested rows", () => {
   // The Iceland post marked DNU on exactly this kind of item — flip flops, a
   // water bottle — none of which any engine suggested.
-  ok(/toggleDnu\(g\.id\)/.test(source), "extras can't be marked unused");
+  ok(/toggleDnu\(x\.id\)/.test(source), "extras can't be marked unused");
   ok(/toggleDnu\(item\.id\)/.test(source), "packing rows can't be marked unused");
 });
 
@@ -675,20 +681,27 @@ check("the media query can actually hide what it targets", () => {
   return hidden.map((c) => "." + c).join(", ");
 });
 
-check("every row offers Find it, gap or no gap", () => {
-  // Owning enough tops doesn't stop anyone wanting new ones, so the action is
-  // no longer conditional on a shortfall.
-  ok(!/\(!hasCloset \|\| gap > 0\) \? \(/.test(source), "Find it is conditional on a gap again");
-  ok(/\{item\.category && \(\s*<button/.test(source), "the row action is gated on something other than having a category");
+check("every row still leads to the shop, but only a real gap asks", () => {
+  // Owning enough tops doesn't stop anyone wanting new ones, so every item can
+  // be shopped from its own sheet. The list itself only says "Find" for
+  // something FLY was told is missing.
+  const own = (o) => ({ need: 4, have: 0, missing: 0, unsure: false, ...o });
+  ok(/Find 4</.test(packRow(own({ missing: 4 }))), "a gap has no button");
+  ok(!/Find|Got/.test(packRow(own({ have: 4 }))), "a covered row asks for something");
+  const item = A.STARTER_SUGGESTED.find((i) => i.id === "s1");
+  const question = A.ownedQuestions([{ item, need: 4 }], [], [], {})[0];
+  const sheet = (o, shopping) => render(A.ItemSheet, { item, rec: { reason: "warm" }, own: { ...own(o), question }, options: [], matches: [], shopping });
+  ok(/See pieces to shop/.test(sheet({ have: 4 })) && !/Search Amazon/.test(sheet({ have: 4 })), "a covered item has no way to the shop");
+  ok(/Search Amazon/.test(sheet({ missing: 4 })) && /rel="sponsored/.test(sheet({ missing: 4 })), "a gap doesn't show where to find it");
 });
 
-check("Find it opens the picker in Trips, not the Feed", () => {
+check("shopping for a row stays in Trips and reports itself", () => {
   // It jumped straight to the Feed for a while. Packing is a task; losing your
   // place in the list to browse is the wrong direction for a gap.
-  ok(/setShopItem\(\{ \.\.\.item, _needed: needed, _owned: have, _gap: gap \}\)/.test(source),
-    "the row no longer opens the in-tab picker");
-  ok(/surface: "packing", kind: item\.kind \|\| "unknown", covered: gap === 0/.test(source),
-    "the row tap no longer reports itself as a packing find_it");
+  ok(/onFind=\{\(\) => openShopping\(item\)\}/.test(source), "the row no longer opens its own sheet");
+  ok(/surface: "packing", kind: item\.kind \|\| "unknown", covered: owned\.get\(item\.id\)\.missing === 0/.test(source),
+    "it no longer reports itself as a packing find_it");
+  ok(/m\.item\.kind === openItem\.kind/.test(source), "gloves could be answered with sunglasses");
 });
 
 check("the picker offers Browse more as the way to the Feed", () => {
@@ -849,6 +862,61 @@ check("rows that share a closet type are asked about once", () => {
 check("photos settle a question", () => {
   const q = askAbout([["s1", 4]], [], [{ id: "g1", kind: "tank", category: "tops", climate: "warm" }]);
   eq(q[0].status, "photos"); eq(q[0].fromPhotos, 1);
+});
+
+const statusOf = (rows, wardrobe, garments, exact) => {
+  const list = rows.map(([id, need, more]) => ({ item: { ...rowOf(id), ...more }, need }));
+  const m = A.ownershipByRow(list, wardrobe, garments, exact);
+  return rows.map(([id]) => { const { have, missing, unsure } = m.get(id); return [have, missing, unsure]; });
+};
+const tankPhoto = { id: "g1", kind: "tank", category: "tops", climate: "warm" };
+check("a skipped question is never called missing", () => {
+  eq(statusOf([["s1", 4]], []), [[0, 0, true]], "never answered");
+  eq(statusOf([["s1", 6]], [{ ...tankArch, qty: 4 }]), [[4, 0, true]], "at least 4 doesn't prove 2 are missing");
+  eq(statusOf([["s1", 4]], [], [tankPhoto]), [[1, 0, true]], "one photo doesn't prove the closet stops there");
+  eq(statusOf([["s1", 4]], [], [], { [tankArch.id]: 0 }), [[0, 4, false]], "told none");
+  eq(statusOf([["s1", 6]], [{ ...tankArch, qty: 4 }], [], { [tankArch.id]: 4 }), [[4, 2, false]], "told exactly 4");
+  eq(statusOf([["s1", 4]], [{ ...tankArch, qty: 5 }]), [[4, 0, false]], "has enough");
+  ok(/Got these\?/.test(packRow({ need: 4, unsure: true })) && !/Find/.test(packRow({ need: 4, unsure: true })), "the list asks instead of selling");
+});
+check("an answer for one trip wins, photos or not", () => {
+  eq(statusOf([["s1", 4, { haveQty: 2 }]], [], [tankPhoto]), [[2, 2, false]]);
+  eq(statusOf([["s1", 9, { haveQty: 99 }]], [], [tankPhoto]), [[9, 0, false]], "Yes survives a longer trip");
+});
+check("rows that share a type share its pieces", () => {
+  const sneakers = { ...A.archetypeFor(rowOf("s19")), qty: 1 };
+  eq(statusOf([["s19", 1], ["o-shoes2", 1]], [sneakers], [], { [sneakers.id]: 1 }), [[1, 0, false], [0, 1, false]]);
+});
+check("a cold trip asks for legs, feet and hands; a hot one doesn't", () => {
+  const shown = (c) => A.STARTER_SUGGESTED.filter((r) => A.recommendFor(r, c, inlandLegs, 7, []).show).map((r) => r.id);
+  const winter = shown(cold), basics = ["s26", "s27", "s28", "s29", "s30", "s31"];
+  eq(basics.filter((id) => !winter.includes(id)), [], "missing on a cold trip");
+  eq(basics.filter((id) => shown(hot).includes(id)), [], "shown on a hot trip");
+  eq(A.recommendFor(rowOf("s28"), { ...hot, minLo: 11 }, inlandLegs, 7).qty, 1, "hot days, cool nights: one is enough");
+  eq(A.recommendFor(rowOf("s28"), cold, inlandLegs, 7).qty, 4);
+});
+check("far-off weather is never called a forecast", () => {
+  const f = A.tripForecast([
+    { label: "Vienna", start: "2027-02-06", lat: 48, weather: { source: "seasonal", days: [{ date: "2026-02-06", hi: 6, lo: -1, icon: "rain" }, { date: "2026-02-07", hi: 4, lo: 0, icon: "sun" }] } },
+    { label: "Graz", start: "2027-02-08", lat: 47, weather: "error" },
+  ]);
+  eq(f.days.map((d) => d.date), ["2027-02-06", "2027-02-07"], "last year's dates leaked through");
+  eq([f.typical, f.failed, f.loading], [true, ["Graz"], false]);
+  const c = A.conditionsFrom(f);
+  eq([c.minLo, c.maxHi, c.rainDays], [-1, 6, 1]);
+  eq(A.recommendFor(rowOf("s10"), c, inlandLegs, 7).reason, "usually about 1 rainy day");
+  const html = render(A.WeatherStrip, { forecast: f });
+  const over = render(A.WeatherStrip, { past: true, forecast: { ...f, typical: false } });
+  ok(/Rain on 1 day/.test(over) && !/likely|Forecast/.test(over), "a finished trip talks about the future");
+  ok(/Typical weather/.test(html) && !/>Forecast</.test(html) && /Try again/.test(html), "the strip is wrong about a far-off trip");
+});
+check("reopening a trip keeps what you chose, and gains new rows", () => {
+  const saved = [{ id: "s1", label: "Old name", packed: true, pieces: ["g1"], haveQty: 2 }, { id: "s3", out: true }];
+  const rows = A.mergeRows(saved, A.STARTER_SUGGESTED);
+  const s1 = rows.find((r) => r.id === "s1");
+  eq([s1.label, s1.packed, s1.pieces, s1.haveQty], ["Tops & tanks", true, ["g1"], 2]);
+  eq([rows.find((r) => r.id === "s3").out, rows.length], [true, A.STARTER_SUGGESTED.length]);
+  eq(A.mergeRows(saved, A.STARTER_SUGGESTED, true).map((r) => r.id), ["s1", "s3"], "a finished trip gained things she never took");
 });
 
 check("the four tabs are intact", () => {

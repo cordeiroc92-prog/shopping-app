@@ -9,15 +9,15 @@ import { CATALOG, CLOSET_COLORS } from "./data/catalog.js";
 import { OCCASIONS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, GARMENT_TYPES, OTHER_TYPES } from "./data/packing-rows.js";
 import { QUICK_PLACES } from "./data/places.js";
 import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
-import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor } from "./engine/packing.js";
-import { productRefFrom, pieceColor, closetMatchesFor, ownedCountFor, archetypeFor, ownedQuestions, searchTypes, garmentFromLink } from "./engine/wardrobe.js";
+import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor, mergeRows, tripForecast, conditionsFrom } from "./engine/packing.js";
+import { productRefFrom, pieceColor, closetMatchesFor, archetypeFor, ownedQuestions, ownershipByRow, searchTypes, garmentFromLink } from "./engine/wardrobe.js";
 import { matchPlaces, mergePlaces } from "./engine/places.js";
 import { scoreAgainstBoard, shopMatchesFor } from "./engine/scoring.js";
 import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetween, prettyDate, localToday, monthPage, shiftMonth, pickTripDay, garmentPhotoSrc, unfurlLink } from "./engine/api.js";
 import {
   Plus, X, Sparkles, ExternalLink,
   Bell, ChevronDown, Check,
-  Cloud, CloudRain, Sun, CloudSun, MapPin, Luggage, ChevronRight, ShoppingBag,
+  Sun, CloudSun, MapPin, Luggage, ChevronRight, ShoppingBag,
   Heart, ArrowLeft, Plane, Search,
   RotateCcw, Compass, Lock, Globe,
 } from "lucide-react";
@@ -113,16 +113,9 @@ const TEXT_LINK = {
 const DEMO_START = addDays(toISO(new Date()), 7);
 const DEMO_END = addDays(DEMO_START, 7);
 
-const ICONS = { sun: Sun, cloud: Cloud, rain: CloudRain, partly: CloudSun };
-
 /* ---------------------------------------------------
    SHARED SUBCOMPONENTS
 --------------------------------------------------- */
-
-function WeatherIcon({ icon, size = 16, color = "#171512" }) {
-  const Cmp = ICONS[icon] || Cloud;
-  return <Cmp size={size} color={color} />;
-}
 
 function RouteStrip({ cities, w = 100 }) {
   const pad = 8;
@@ -210,6 +203,11 @@ const KIND_ICON_ART = {
   espadrilles: (<><path d="M13 30 Q13 25 19 25 L30 25 Q35 26 35 30 Z" /><path d="M13 30 L35 30 L34 34 Q24 36 14 34 Z" /><line x1="15" y1="32" x2="17" y2="34" /><line x1="20" y1="32" x2="22" y2="34" /><line x1="25" y1="32" x2="27" y2="34" /><line x1="30" y1="32" x2="32" y2="34" /></>),
   "heeled-sandals": (<><path d="M14 29 L33 29 L33 32 L18 32 Q14 32 14 29 Z" /><path d="M31 32 L31 38 L28 38" /><path d="M16 29 Q20 23 27 27" /></>),
   sneakers: (<><path d="M12 33 L12 27 Q15 25 19 26 L27 28 Q31 29 35 31 L36 33 Z" /><line x1="12" y1="33" x2="36" y2="33" /><line x1="19" y1="27" x2="21" y2="30" /><line x1="22" y1="27" x2="24" y2="30" /></>),
+  "long-sleeve": (<><path d="M19 13 L14 17 L12 33 L16 33 L18 22 L18 37 L30 37 L30 22 L32 33 L36 33 L34 17 L29 13" /><path d="M19 13 Q24 18 29 13" /></>),
+  "casual-pants": (<><path d="M17 12 L31 12 L30 37 L26 37 L24 20 L22 37 L18 37 Z" /><line x1="17" y1="16" x2="31" y2="16" /></>),
+  "ankle-boots": (<><path d="M17 13 L27 13 L27 26 Q35 28 35 34 L17 34 Z" /><line x1="16" y1="37" x2="36" y2="37" /><line x1="17" y1="18" x2="27" y2="18" /></>),
+  gloves: (<><path d="M18 37 L18 21 Q18 12 24 12 Q30 12 30 21 L30 24 Q35 19 36 23 Q35 29 30 32 L30 37 Z" /><line x1="18" y1="33" x2="30" y2="33" /></>),
+  beanie: (<><path d="M13 29 Q13 15 24 15 Q35 15 35 29" /><path d="M12 29 L36 29 L36 35 L12 35 Z" /><circle cx="24" cy="12" r="2.5" /></>),
   // Bags
   "straw-tote": (<><path d="M15 20 L33 20 L35 36 L13 36 Z" /><path d="M20 20 Q20 13 24 13 Q28 13 28 20" /><line x1="15" y1="26" x2="33" y2="26" /><line x1="18" y1="20" x2="20" y2="36" /><line x1="24" y1="20" x2="24" y2="36" /><line x1="30" y1="20" x2="28" y2="36" /></>),
   crossbody: (<><path d="M17 22 L31 22 L30 33 L18 33 Z" /><path d="M17 22 L15 15 L28 12" /><line x1="17" y1="25" x2="31" y2="25" /><rect x="22" y="27" width="4" height="3" rx="1" /></>),
@@ -228,9 +226,10 @@ function KindIcon({ kind, color = "#8C8880", height, radius = 0 }) {
   if (!art) {
     return <div style={{ height, borderRadius: radius, background: `linear-gradient(160deg, ${color}, ${color}CC)` }} />;
   }
+  const size = height === "100%" ? "92%" : "58%"; // small row thumbnails need all the room
   return (
     <div style={{ height, width: "100%", borderRadius: radius, background: `${color}22`, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
-      <svg viewBox="0 0 48 48" width="58%" height="58%" fill="none" stroke="#171512" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.7, maxWidth: 120, maxHeight: 120 }}>
+      <svg viewBox="0 0 48 48" width={size} height={size} fill="none" stroke="#171512" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.7, maxWidth: 120, maxHeight: 120 }}>
         {art}
       </svg>
     </div>
@@ -413,7 +412,7 @@ const GLOBAL_STYLES = `
     .fly-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
     /* The trip body already caps at 820px, so without this the header chips
        would stretch past the packing rows beneath them. */
-    .fly-trip-head { max-width: 820px; padding: 0 14px; }
+    .fly-trip-head { max-width: 820px; }
     /* Landing page: start a trip on the left, what FLY does on the right. */
     .fly-page { max-width: 1040px; }
     .fly-land { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 72px; align-items: start; }
@@ -896,24 +895,79 @@ const OWNED_GROUPS = [
   { label: "Beach and sun", has: (t) => t.category === "swimwear" || ["sunglasses", "sun-hat"].includes(t.kind) },
   { label: "Shoes, bags and extras", has: () => true },
 ];
-const PAIR_KINDS = ["sandals", "heeled-sandals", "sneakers", "sunglasses", "earrings"];
+const PAIR_KINDS = ["sandals", "heeled-sandals", "sneakers", "ankle-boots", "gloves", "sunglasses", "earrings"];
 
-function OwnedStep({ rows, wardrobe, garments = [], waiting, failed, onAnswer, onDone, onBack, onClose }) {
-  const [exact, setExact] = useState(loadOwnedExact);
+// "Yes, I have enough", whatever the number turns out to be.
+const haveAll = (q) => ({ type: q.type, qty: Math.max(q.have, q.need), short: false });
+
+// One "do you have enough of these?" question: Yes, or a number. Used while
+// planning and again from the packing list, so an answer works the same way in
+// both places.
+function OwnedQuestion({ q, counting, onCount, onAnswer, bare }) {
+  const open = q.need > 1 && (q.status === "short" || counting);
+  const isShort = open || q.status === "short";
+  const pair = PAIR_KINDS.includes(q.type.kind);
+  const ask = q.need > 1
+    ? `Do you have ${q.need}${pair ? " pairs" : ""} you'd pack?`
+    : `Do you have ${pair ? "a pair" : "one"} you'd pack?`;
+  const seg = (on) => ({ minHeight: 40, padding: "0 13px", border: "none", borderRadius: 9, background: on ? C.ink : "transparent", color: on ? C.canvas : C.soft, fontFamily: F.sans, fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" });
+  return (
+    <div style={{ display: "flex", gap: 12, padding: bare ? 0 : "14px 0", borderTop: bare ? "none" : `1px solid ${C.line}` }}>
+      {!bare && (
+        <div style={{ width: 40, height: 48, borderRadius: 10, overflow: "hidden", flexShrink: 0, background: C.wash, display: "grid", placeItems: "center", padding: 4 }}>
+          <ProductVisual kind={q.type.kind} color={C.line} height="100%" radius={0} fit="contain" />
+        </div>
+      )}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ flex: 1, minWidth: 0, fontFamily: F.sans }}>
+            {!bare && <div style={{ fontSize: 14.5, fontWeight: 600 }}>{q.label}</div>}
+            {q.status !== "photos" && <div style={{ fontSize: bare ? 14.5 : 13.5, lineHeight: 1.35, color: bare ? C.ink : C.soft }}>{ask}</div>}
+            {q.also.length > 0 && <div style={{ fontSize: 12.5, lineHeight: 1.35, color: C.soft, marginTop: 2 }}>Includes {q.also.join(", ").toLowerCase()}</div>}
+            {q.status === "more" && !open && <div style={{ fontSize: 12.5, color: C.soft, marginTop: 2 }}>Last time: at least {q.have}</div>}
+          </div>
+          {q.status === "photos" ? (
+            <span style={{ fontFamily: F.sans, fontSize: 13, color: C.soft }}>{q.fromPhotos} in your photos</span>
+          ) : (
+            <div role="group" aria-label={`${q.label}: ${ask}`} style={{ display: "flex", flexShrink: 0, background: bare ? C.canvas : C.wash, borderRadius: 12, padding: 3 }}>
+              <button type="button" className="focus-ring" aria-pressed={q.status === "yes" && !open} onClick={() => onAnswer(haveAll(q))} style={seg(q.status === "yes" && !open)}>Yes</button>
+              <button type="button" className="focus-ring" aria-pressed={isShort}
+                onClick={() => (q.need > 1 ? onCount() : onAnswer({ type: q.type, qty: 0, short: true }))}
+                style={seg(isShort)}>{q.need > 1 ? "Not all" : "No"}</button>
+            </div>
+          )}
+        </div>
+        {open && (
+          <div role="group" aria-label={`How many ${q.label} do you have?`} style={{ marginTop: 10 }}>
+            <div style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, marginBottom: 6 }}>How many do you have?</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {Array.from({ length: q.need }, (_, n) => {
+                const on = q.status === "short" && q.have === n;
+                return (
+                  <button key={n} type="button" className="focus-ring" aria-pressed={on} onClick={() => onAnswer({ type: q.type, qty: n, short: true })}
+                    style={{ width: 44, height: 44, borderRadius: "50%", border: `1px solid ${on ? C.ink : C.line}`, background: on ? C.ink : C.canvas, color: on ? C.canvas : C.ink, fontFamily: F.sans, fontSize: 14, fontWeight: 600, padding: 0 }}>
+                    {n}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function OwnedStep({ rows, wardrobe, garments = [], exact, waiting, failed, onAnswer, onDone, onBack, onClose }) {
   const [counting, setCounting] = useState([]); // types where "Not all" was tapped and a number is still due
   const questions = ownedQuestions(rows, wardrobe, garments, exact);
 
   // One call per tap, however many types it covers: the closet is saved as a
   // whole, so separate calls would each overwrite the one before.
   const answer = (list) => {
-    const next = { ...exact };
-    list.forEach(({ type, qty, short }) => { if (short) next[type.id] = qty; else delete next[type.id]; });
-    setExact(next);
-    try { localStorage.setItem(OWNED_EXACT_KEY, JSON.stringify(next)); } catch {}
     setCounting((c) => c.filter((id) => !list.some((x) => x.type.id === id && !x.short)));
-    onAnswer(list.map(({ type, qty }) => ({ type, qty })));
+    onAnswer(list);
   };
-  const yes = (q) => ({ type: q.type, qty: Math.max(q.have, q.need), short: false });
 
   let left = questions;
   const groups = OWNED_GROUPS.map((g) => {
@@ -922,14 +976,12 @@ function OwnedStep({ rows, wardrobe, garments = [], waiting, failed, onAnswer, o
     return { label: g.label, list: mine };
   }).filter((g) => g.list.length > 0);
 
-  const seg = (on) => ({ minHeight: 40, padding: "0 13px", border: "none", borderRadius: 9, background: on ? C.ink : "transparent", color: on ? C.canvas : C.soft, fontFamily: F.sans, fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" });
-
   return (
     <StepSheet title="What do you already have?" step={onBack ? 2 : null} onBack={onBack} onClose={onClose}
       footer={<button type="button" className="focus-ring" onClick={onDone} style={STEP_BUTTON}>Show my packing list</button>}
     >
       <p style={{ fontFamily: F.sans, fontSize: 15, lineHeight: 1.5, color: C.soft, margin: "10px 0 0" }}>
-        Count only what you'd actually pack. FLY remembers it for your next trip.
+        Count only what you'd actually pack, and skip anything you're not sure about. FLY remembers your answers for the next trip.
       </p>
       {waiting && <p role="status" style={{ fontFamily: F.sans, fontSize: 14, color: C.soft, margin: "24px 0 0" }}>Checking the forecast to see what this trip needs…</p>}
       {!waiting && failed && <p role="status" style={{ fontFamily: F.sans, fontSize: 14, lineHeight: 1.5, color: C.soft, margin: "20px 0 0" }}>We couldn't load the weather, so this only covers the basics. You can answer more later from your packing list.</p>}
@@ -940,62 +992,16 @@ function OwnedStep({ rows, wardrobe, garments = [], waiting, failed, onAnswer, o
           <section key={g.label} aria-label={g.label}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, margin: "26px 0 4px" }}>
               <h3 style={{ fontFamily: F.disp, fontSize: 16, fontWeight: 600, letterSpacing: "-0.01em", margin: 0 }}>{g.label}</h3>
-              <button type="button" className="focus-ring" disabled={done} onClick={() => answer(g.list.filter((q) => q.status !== "photos").map(yes))}
+              <button type="button" className="focus-ring" disabled={done} onClick={() => answer(g.list.filter((q) => q.status !== "photos").map(haveAll))}
                 style={{ minHeight: 40, padding: "0 14px", border: "none", borderRadius: 10, background: C.wash, color: done ? C.soft : C.ink, fontFamily: F.sans, fontSize: 13, fontWeight: 600 }}>
                 {done ? "All set" : "I have all of these"}
               </button>
             </div>
-            {g.list.map((q) => {
-              const open = q.need > 1 && (q.status === "short" || counting.includes(q.type.id));
-              const isShort = open || q.status === "short";
-              const pair = PAIR_KINDS.includes(q.type.kind);
-              const ask = q.need > 1
-                ? `Do you have ${q.need}${pair ? " pairs" : ""} you'd pack?`
-                : `Do you have ${pair ? "a pair" : "one"} you'd pack?`;
-              return (
-                <div key={q.type.id} style={{ display: "flex", gap: 12, padding: "14px 0", borderTop: `1px solid ${C.line}` }}>
-                  <div style={{ width: 40, height: 48, borderRadius: 10, overflow: "hidden", flexShrink: 0, background: C.wash, display: "grid", placeItems: "center", padding: 4 }}>
-                    <ProductVisual kind={q.type.kind} color={C.line} height="100%" radius={0} fit="contain" />
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <div style={{ flex: 1, minWidth: 0, fontFamily: F.sans }}>
-                        <div style={{ fontSize: 14.5, fontWeight: 600 }}>{q.label}</div>
-                        {q.status !== "photos" && <div style={{ fontSize: 13.5, lineHeight: 1.35, color: C.soft }}>{ask}</div>}
-                        {q.also.length > 0 && <div style={{ fontSize: 12.5, lineHeight: 1.35, color: C.soft, marginTop: 2 }}>Includes {q.also.join(", ").toLowerCase()}</div>}
-                        {q.status === "more" && !open && <div style={{ fontSize: 12.5, color: C.soft, marginTop: 2 }}>Last time: at least {q.have}</div>}
-                      </div>
-                      {q.status === "photos" ? (
-                        <span style={{ fontFamily: F.sans, fontSize: 13, color: C.soft }}>{q.fromPhotos} in your photos</span>
-                      ) : (
-                        <div role="group" aria-label={`${q.label}: ${ask}`} style={{ display: "flex", flexShrink: 0, background: C.wash, borderRadius: 12, padding: 3 }}>
-                          <button type="button" className="focus-ring" aria-pressed={q.status === "yes" && !open} onClick={() => answer([yes(q)])} style={seg(q.status === "yes" && !open)}>Yes</button>
-                          <button type="button" className="focus-ring" aria-pressed={isShort}
-                            onClick={() => (q.need > 1 ? setCounting((c) => (c.includes(q.type.id) ? c : [...c, q.type.id])) : answer([{ type: q.type, qty: 0, short: true }]))}
-                            style={seg(isShort)}>{q.need > 1 ? "Not all" : "No"}</button>
-                        </div>
-                      )}
-                    </div>
-                    {open && (
-                      <div role="group" aria-label={`How many ${q.label} do you have?`} style={{ marginTop: 10 }}>
-                        <div style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, marginBottom: 6 }}>How many do you have?</div>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                          {Array.from({ length: q.need }, (_, n) => {
-                            const on = q.status === "short" && q.have === n;
-                            return (
-                              <button key={n} type="button" className="focus-ring" aria-pressed={on} onClick={() => answer([{ type: q.type, qty: n, short: true }])}
-                                style={{ width: 44, height: 44, borderRadius: "50%", border: `1px solid ${on ? C.ink : C.line}`, background: on ? C.ink : C.canvas, color: on ? C.canvas : C.ink, fontFamily: F.sans, fontSize: 14, fontWeight: 600, padding: 0 }}>
-                                {n}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+            {g.list.map((q) => (
+              <OwnedQuestion key={q.type.id} q={q} counting={counting.includes(q.type.id)}
+                onCount={() => setCounting((c) => (c.includes(q.type.id) ? c : [...c, q.type.id]))}
+                onAnswer={(a) => answer([a])} />
+            ))}
           </section>
         );
       })}
@@ -1324,11 +1330,9 @@ function loadSavedTrip() {
     if (!raw) return null;
     const t = JSON.parse(raw);
     if (!t || typeof t !== "object" || t.v !== TRIP_STORE_VERSION) return null;
-    // Overlay current field definitions (labels, category, `kind`, climate…)
-    // onto the saved rows, keeping only the user's packed state. This is what
-    // lets an older saved trip pick up the fine-grained `kind` used for shop
-    // matching instead of staying frozen at its original shape.
-    t.suggested = rehydrateById(t.suggested, STARTER_SUGGESTED, ["packed"]);
+    // Today's row definitions, with what the person did to each one: ticked it,
+    // chose pieces for it, left it out. See mergeRows.
+    t.suggested = mergeRows(t.suggested, STARTER_SUGGESTED, !!t.endDate && t.endDate < localToday());
     t.other = mergeEssentials(t.other, STARTER_OTHER);
     return t;
   } catch { return null; }
@@ -1377,42 +1381,207 @@ function mergeEssentials(savedRows, canonical) {
   return [...base, ...customs];
 }
 
-// How many of an item the user has for this trip. Separate from the
-// recommendation, which recommendFor owns and which stays on the row. Starts
-// from the closet count when there is one, so someone who has set up their
-// closet begins from the truth rather than from zero. A dot marks a number the
-// user typed over, distinguishing it from one read straight out of the closet.
-function Stepper({ value, onChange, overridden, label, min = 1 }) {
-  const btn = {
-    width: 22, height: 22, borderRadius: "50%", border: `1px solid ${C.line}`,
-    background: C.canvas, color: C.ink, display: "grid", placeItems: "center",
-    cursor: "pointer", padding: 0, lineHeight: 1, flexShrink: 0,
-  };
+// The trip's weather, one bar a day from its low to its high. Tap a day for the
+// details. Far-off trips show last year's weather, and say so.
+const RAIN_BLUE = "#4C7FA8";
+const dayTone = (hi) => (hi >= 24 ? "#E3B47A" : hi >= 14 ? "#D9CDB4" : "#A9BCC6");
+function WeatherStrip({ forecast, past, onRetry, onAddCity }) {
+  const [picked, setPicked] = useState(null);
+  const { days, typical, loading, failed, unplaced } = forecast;
+  const note = { fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.soft, margin: "10px 0 0" };
+  const link = { background: "none", border: "none", padding: "8px 0", fontFamily: F.sans, fontSize: 13, fontWeight: 600, color: C.ink, textDecoration: "underline" };
+  const his = days.map((d) => d.hi), los = days.map((d) => d.lo);
+  const top = Math.max(...his) + 2, span = top - Math.min(...los) + 2;
+  const wet = days.filter((d) => d.icon === "rain").length;
+  const day = days[picked];
+  const cities = new Set(days.map((d) => d.city)).size;
   return (
-    <div style={{ display: "inline-flex", alignItems: "center", gap: 7, marginTop: 5 }}>
-      <button
-        className="focus-ring"
-        style={btn}
-        onClick={(e) => { e.stopPropagation(); onChange(value - 1); }}
-        disabled={value <= min}
-        aria-label={`One fewer ${label}`}
-      >
-        <span style={{ fontSize: 14, marginTop: -1 }}>−</span>
-      </button>
-      <span style={{ fontFamily: F.sans, fontSize: 12, fontWeight: 600, minWidth: 14, textAlign: "center", color: C.ink }}>
-        {value}
-        {overridden && <span style={{ display: "inline-block", width: 4, height: 4, borderRadius: "50%", background: C.accent, marginLeft: 3, verticalAlign: "top" }} />}
+    <section aria-label="Weather for this trip" style={{ background: C.wash, borderRadius: 18, padding: "14px 14px 12px", marginTop: 14 }}>
+      {days.length > 0 && (
+        <>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 10 }}>
+            <span style={{ fontFamily: F.disp, fontSize: 18, fontWeight: 700 }}>{Math.min(...los)}° to {Math.max(...his)}°C</span>
+            <span style={{ fontFamily: F.sans, fontSize: 13, color: C.soft }}>{typical ? "Typical weather" : past ? "The weather you had" : "Forecast"}</span>
+          </div>
+          <div style={{ overflowX: "auto", padding: 3, margin: -3 }}>
+            <div role="group" aria-label="Day by day" style={{ display: "flex", gap: 3, height: 76 }}>
+              {days.map((d, i) => (
+                <button key={`${d.city}-${d.date}`} type="button" className="focus-ring" aria-pressed={picked === i} onClick={() => setPicked(picked === i ? null : i)}
+                  aria-label={`${prettyDate(d.date)}, ${d.city}: high ${d.hi}, low ${d.lo}${d.icon === "rain" ? ", rain" : ""}`}
+                  style={{ flex: "1 0 16px", position: "relative", border: "none", padding: 0, background: "none", borderRadius: 6, boxShadow: picked === i ? `0 0 0 2px ${C.ink}` : "none" }}>
+                  <span style={{ position: "absolute", left: 1, right: 1, borderRadius: 5, background: dayTone(d.hi), opacity: typical ? 0.6 : 1, top: `${((top - d.hi) / span) * 88}%`, bottom: `${12 + ((d.lo - (top - span)) / span) * 88}%` }} />
+                  {d.icon === "rain" && <span style={{ position: "absolute", bottom: 1, left: "18%", right: "18%", height: 4, borderRadius: 2, background: RAIN_BLUE }} />}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontFamily: F.sans, fontSize: 12, color: C.soft }}>
+            <span>{prettyDate(days[0].date)}</span><span>{prettyDate(days[days.length - 1].date)}</span>
+          </div>
+          <p aria-live="polite" style={{ ...note, margin: "8px 0 0" }}>
+            {day ? (
+              <><b style={{ color: C.ink }}>{prettyDate(day.date)}{cities > 1 ? `, ${day.city}` : ""}:</b> high {day.hi}°, low {day.lo}°{day.icon === "rain" ? (typical ? ", rained last year" : past ? ", rain" : ", rain likely") : ""}</>
+            ) : (
+              <>
+                {wet > 0 && <span aria-hidden="true" style={{ display: "inline-block", width: 14, height: 4, borderRadius: 2, background: RAIN_BLUE, marginRight: 6, verticalAlign: "middle" }} />}
+                {typical
+                  ? `Based on last year's weather${wet > 0 ? `, with about ${plural(wet, "rainy day")}` : ""}.${past ? "" : " The real forecast appears closer to your trip."}`
+                  : `${wet > 0 ? `Rain ${past ? "" : "likely "}on ${plural(wet, "day")}` : past ? "No rain" : "No rain expected"}. Tap a day for details.`}
+              </>
+            )}
+          </p>
+        </>
+      )}
+      {loading && <p role="status" style={{ ...note, marginTop: days.length ? 8 : 0 }}>Checking the forecast…</p>}
+      {failed.length > 0 && (
+        <p role="status" style={{ ...note, marginTop: days.length ? 8 : 0 }}>
+          Couldn't load the weather for {failed.join(", ")}. <button type="button" className="focus-ring" onClick={onRetry} style={link}>Try again</button>
+        </p>
+      )}
+      {unplaced.length > 0 && (
+        <p style={{ ...note, marginTop: days.length ? 8 : 0 }}>
+          Add a city in {unplaced.join(", ")} to see the weather. <button type="button" className="focus-ring" onClick={onAddCity} style={link}>Add a city</button>
+        </p>
+      )}
+    </section>
+  );
+}
+
+// The tick on every packing row. The circle is small; the tap area isn't.
+function PackTick({ on, label, onToggle }) {
+  return (
+    <button type="button" className="checkbox focus-ring" role="checkbox" aria-checked={on} aria-label={`${label}, packed`} onClick={onToggle}
+      style={{ width: 44, height: 44, marginLeft: -10, flexShrink: 0, display: "grid", placeItems: "center", background: "none", border: "none", padding: 0 }}>
+      <span style={{ width: 25, height: 25, borderRadius: "50%", border: `1.5px solid ${on ? C.ink : C.muted}`, background: on ? C.ink : "transparent", display: "grid", placeItems: "center" }}>
+        {on && <Check size={14} color={C.canvas} />}
       </span>
-      <button
-        className="focus-ring"
-        style={btn}
-        onClick={(e) => { e.stopPropagation(); onChange(value + 1); }}
-        disabled={value >= 30}
-        aria-label={`One more ${label}`}
-      >
-        <span style={{ fontSize: 13, marginTop: -1 }}>+</span>
+    </button>
+  );
+}
+
+const ROW_ACTION = { flexShrink: 0, minHeight: 40, padding: "0 13px", border: `1px solid ${C.line}`, borderRadius: 11, background: C.canvas, color: C.ink, fontFamily: F.sans, fontSize: 13, fontWeight: 600, whiteSpace: "nowrap", textDecoration: "none", display: "inline-flex", alignItems: "center" };
+const sentence = (text) => (text ? text[0].toUpperCase() + text.slice(1) : "");
+
+function DnuButton({ on, onClick }) {
+  return (
+    <button type="button" className="focus-ring" aria-pressed={on} onClick={onClick}
+      style={{ ...ROW_ACTION, background: on ? C.accent : C.canvas, borderColor: on ? C.accent : C.line, color: on ? C.canvas : C.ink }}>
+      Didn't use
+    </button>
+  );
+}
+
+// One clothing row. The tick packs it, the row itself opens everything about it,
+// and the button only appears when there's something to settle: a question FLY
+// can't answer, or a real gap.
+function PackRow({ item, rec, own, pieces, packed, dnu, reviewing, onTick, onOpen, onFind, onDnu }) {
+  const { need, have, missing, unsure } = own;
+  const one = need === 1 && !PAIR_KINDS.includes(own.question.type.kind);
+  const status = pieces.length > 0 ? `${Math.min(pieces.length, need)} of ${need} picked from your closet`
+    : !packed && have > 0 && have < need ? `You have ${unsure ? "at least " : ""}${have}` : "";
+  return (
+    <div className="item-row" style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderTop: `1px solid ${C.line}` }}>
+      <PackTick on={packed} label={item.label} onToggle={onTick} />
+      <button type="button" className="focus-ring" onClick={onOpen} aria-label={`${item.label}, details`}
+        style={{ flex: 1, minWidth: 0, minHeight: 48, display: "flex", alignItems: "center", gap: 10, background: "none", border: "none", padding: 0, textAlign: "left", color: C.ink }}>
+        <span style={{ width: 40, height: 48, borderRadius: 10, overflow: "hidden", flexShrink: 0, background: C.wash, display: "grid", placeItems: "center", padding: 4, opacity: packed ? 0.45 : 1 }}>
+          <ProductVisual kind={item.kind} color={C.line} height="100%" radius={0} fit="contain" />
+        </span>
+        <span style={{ flex: 1, minWidth: 0, fontFamily: F.sans }}>
+          <span style={{ display: "block", fontSize: 15, fontWeight: 600, lineHeight: 1.3, color: packed || dnu ? C.soft : C.ink, textDecoration: packed || dnu ? "line-through" : "none" }}>
+            {item.label}{need > 1 && <span style={{ color: C.soft, fontWeight: 500 }}> ×{need}</span>}
+          </span>
+          <span style={{ display: "block", fontSize: 12.5, lineHeight: 1.35, color: C.soft, marginTop: 1 }}>{sentence(rec.reason)}</span>
+          {status && <span style={{ display: "block", fontSize: 12.5, lineHeight: 1.35, color: C.ink, marginTop: 1 }}>{status}</span>}
+          {pieces.length > 0 && (
+            <span style={{ display: "flex", gap: 4, marginTop: 5 }}>
+              {pieces.slice(0, 5).map((g) => (
+                <span key={g.id} style={{ width: 26, height: 32, borderRadius: 6, overflow: "hidden", background: g.colour || C.wash }}>
+                  {g.photo && <GarmentPhoto photo={g.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
+                </span>
+              ))}
+            </span>
+          )}
+        </span>
       </button>
+      {reviewing ? <DnuButton on={dnu} onClick={onDnu} />
+        : packed ? null
+        : unsure ? <button type="button" className="focus-ring" onClick={onOpen} style={ROW_ACTION}>{have > 0 ? `Got ${need - have} more?` : one ? "Got one?" : "Got these?"}</button>
+        : missing > 0 ? <button type="button" className="focus-ring" onClick={onFind} style={ROW_ACTION}>Find {need === 1 ? (one ? "one" : "a pair") : missing}</button>
+        : null}
     </div>
+  );
+}
+
+// Everything about one row, in one place: whether you have it, which pieces
+// you're taking, where to find what's missing, and leaving it out.
+function ItemSheet({ item, rec, own, options, matches, shopping, onShop, onAnswer, onTripCount, onPiece, onLeaveOut, onBrowse, onClose }) {
+  const [counting, setCounting] = useState(false);
+  const { need, have, missing, question } = own;
+  // Photos of the real thing outrank a remembered count, so with those the
+  // answer is about this trip and lives on the row.
+  const byTrip = question.status === "photos";
+  const q = !byTrip ? question : {
+    ...question, need, label: item.label, also: [], have: item.haveQty ?? 0,
+    status: item.haveQty == null ? (question.fromPhotos >= need ? "yes" : "ask") : item.haveQty >= need ? "yes" : "short",
+  };
+  const answer = (a) => {
+    if (!a.short) setCounting(false);
+    // A trip-only Yes has to survive the trip getting longer.
+    if (byTrip) onTripCount(a.short ? a.qty : 99);
+    else onAnswer([a]);
+  };
+  const chosen = item.pieces || [];
+  const head = { fontFamily: F.disp, fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em", margin: "26px 0 10px" };
+  const quiet = { minHeight: 44, background: "none", border: "none", padding: 0, fontFamily: F.sans, fontSize: 14, fontWeight: 600, color: C.ink, textDecoration: "underline", display: "block" };
+  return (
+    <StepSheet title={item.label} onClose={onClose} footer={<button type="button" className="focus-ring" onClick={onClose} style={STEP_BUTTON}>Done</button>}>
+      <p style={{ fontFamily: F.sans, fontSize: 15, lineHeight: 1.5, color: C.soft, margin: "8px 0 0" }}>
+        {sentence(rec.reason)}.{need > 1 ? ` This trip needs about ${need}.` : ""}
+      </p>
+
+      <div style={{ background: C.wash, borderRadius: 16, padding: 14, marginTop: 16 }}>
+        {byTrip && <div style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, marginBottom: 8 }}>{question.fromPhotos} in your closet photos</div>}
+        <OwnedQuestion bare q={q} counting={counting} onCount={() => setCounting(true)} onAnswer={answer} />
+      </div>
+
+      {options.length > 0 && (
+        <>
+          <h3 style={head}>Pick what you're taking</h3>
+          <p style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, margin: "-4px 0 10px" }}>{chosen.length} of {need} picked</p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(92px, 1fr))", gap: 8 }}>
+            {options.map((g) => {
+              const on = chosen.includes(g.id);
+              return (
+                <button key={g.id} type="button" className="focus-ring" aria-pressed={on} aria-label={g.name || item.label} onClick={() => onPiece(g.id)}
+                  style={{ position: "relative", aspectRatio: "4 / 5", padding: 0, border: `2px solid ${on ? C.ink : C.line}`, borderRadius: 12, overflow: "hidden", background: g.colour || C.wash }}>
+                  {g.photo && <GarmentPhoto photo={g.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
+                  {on && <span style={{ position: "absolute", top: 6, right: 6, width: 22, height: 22, borderRadius: "50%", background: C.ink, display: "grid", placeItems: "center" }}><Check size={13} color={C.canvas} /></span>}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {missing > 0 || shopping ? (
+        <>
+          <h3 style={head}>{missing > 0 ? (have > 0 ? `Find ${missing} more` : missing > 1 ? `Find ${missing}` : "Find one") : "Pieces to look at"}</h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {matches.map(({ item: m, factors }, i) => <MatchCard key={m.id} item={m} factors={factors} index={i} />)}
+          </div>
+          <a className="focus-ring" href={buyLinkFor({ title: `womens ${item.search || item.label}` }).url} target="_blank" rel="sponsored noopener noreferrer"
+            style={{ ...ROW_ACTION, width: "100%", minHeight: 48, justifyContent: "center", gap: 6, marginTop: 12 }}>
+            Search Amazon <ExternalLink size={14} />
+          </a>
+          {matches.length > 0 && onBrowse && <button type="button" className="focus-ring" onClick={onBrowse} style={{ ...quiet, marginTop: 6 }}>Browse more in the Feed</button>}
+          <p style={{ fontFamily: F.sans, fontSize: 12, lineHeight: 1.5, color: C.soft, margin: "10px 0 0" }}>{AFFILIATE_DISCLOSURE}</p>
+        </>
+      ) : (
+        <button type="button" className="focus-ring" onClick={onShop} style={{ ...quiet, marginTop: 18 }}>See pieces to shop</button>
+      )}
+      <button type="button" className="focus-ring" onClick={onLeaveOut} style={{ ...quiet, color: C.soft, marginTop: 8 }}>Leave this off the list</button>
+    </StepSheet>
   );
 }
 
@@ -1442,10 +1611,6 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   // The "how to plan your trip" banner — only for a genuine first-timer with
   // no saved trip; dismissable.
   const [showGuide, setShowGuide] = useState(false); // the empty state does this job now
-  // Which stop's forecast is showing. This only drives the weather panel — the
-  // packing list below is one master list for the whole trip and never changes
-  // with the active stop.
-  const [activeKey, setActiveKey] = useState(null); // 'leg:<id>' | 'country:<id>'
 
   const [suggested, setSuggested] = useState(saved?.suggested ?? STARTER_SUGGESTED);
   const [other, setOther] = useState(saved?.other ?? STARTER_OTHER);
@@ -1458,11 +1623,9 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   // "Everything else" is collapsed by default so it never competes with the
   // core clothing packing list.
   const [showEssentials, setShowEssentials] = useState(false);
-  const [shopItem, setShopItem] = useState(null);
-  // Which row is choosing real garments right now. Packing a "Tops & tanks ×7"
-  // row is abstract; choosing the actual white ribbed tank you photographed is
-  // what a suitcase looks like.
-  const [piecesFor, setPiecesFor] = useState(null);
+  const [openRow, setOpenRow] = useState(null); // { id, shopping } while a row's sheet is open
+  // Types someone gave an exact number for that fell short, so the gap is real.
+  const [exact, setExact] = useState(loadOwnedExact);
   // The trip-level version: browse the whole closet and drop things in, rather
   // than opening one row at a time.
   const [showPackCloset, setShowPackCloset] = useState(false);
@@ -1479,8 +1642,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   const [showExport, setShowExport] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showItinerary, setShowItinerary] = useState(!!startPlace);
-  const [showForecast, setShowForecast] = useState(false); // header chip carries the summary
-  const [packFilter, setPackFilter] = useState("all"); // all | packed | needed
+  const [packFilter, setPackFilter] = useState("all"); // all | left | find
   // What the trip is FOR. Weather can't tell us there's a nice dinner booked.
   const [occasions, setOccasions] = useState(saved?.occasions ?? []);
   const [showContext, setShowContext] = useState(false);
@@ -1595,41 +1757,13 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     return out;
   }, [countries, legs, startDate]);
 
-  // Reads a stop's weather out of the whole-trip cache (fetched by the effect
-  // below): undefined until its request starts, then "loading" | "error" | { days, source }.
-  const segWeather = (t) => weather[`${t.key}:${t.start}:${t.end}`];
-
-  // Keep the active stop valid as the timeline changes. The tabs let you flip
-  // between stops to check each forecast; they don't touch the packing list.
-  useEffect(() => {
-    if (timeline.length === 0) { setActiveKey(null); return; }
-    if (!activeKey || !timeline.some((t) => t.key === activeKey)) setActiveKey(timeline[0].key);
-  }, [timeline, activeKey]);
-  const active = timeline.find((t) => t.key === activeKey) || timeline[0] || null;
-  const current = active ? segWeather(active) : undefined;
-  const weatherDays = current && current !== "loading" && current !== "error" ? current.days : [];
-
   // Packing reads the WHOLE trip, not just one stop — you pack once.
-  const allWeatherKeys = useMemo(
-    () => timeline.map((t) => `${t.key}:${t.start}:${t.end}`),
-    [timeline]
+  const forecast = useMemo(
+    () => tripForecast(timeline.map((t) => ({ ...t, weather: weather[`${t.key}:${t.start}:${t.end}`] }))),
+    [timeline, weather]
   );
-  const conditions = useMemo(() => {
-    const days = allWeatherKeys.flatMap((k) => {
-      const w = weather[k];
-      return w && w !== "loading" && w !== "error" ? w.days : [];
-    });
-    if (days.length === 0) return null;
-    const his = days.map((d) => d.hi);
-    const los = days.map((d) => d.lo);
-    return {
-      maxHi: Math.max(...his),
-      minLo: Math.min(...los),
-      avgHi: Math.round(his.reduce((a, b) => a + b, 0) / his.length),
-      rainDays: days.filter((d) => d.icon === "rain").length,
-      sunDays: days.filter((d) => d.icon === "sun").length,
-    };
-  }, [allWeatherKeys, weather]);
+  const conditions = useMemo(() => conditionsFrom(forecast), [forecast]);
+  const retryWeather = () => setWeather((w) => Object.fromEntries(Object.entries(w).filter(([, v]) => v !== "error")));
 
   // Fetch every segment's weather (not just the visible one) so packing sees
   // the whole trip. Sequential-ish via the cache; each key fetches once.
@@ -1642,7 +1776,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
         .then((d) => setWeather((w) => ({ ...w, [k]: d })))
         .catch(() => setWeather((w) => ({ ...w, [k]: "error" })));
     });
-  }, [timeline]);
+  }, [timeline, weather]);
 
   const toggleSuggested = (id) => setSuggested((s) => s.map((i) => (i.id === id ? { ...i, packed: !i.packed } : i)));
 
@@ -1650,50 +1784,29 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     const r = recommendFor(it, conditions, legs, tripDays, occasions);
     return r.qty != null ? r.qty : 1;
   };
-  // Two questions, not one.
-  //
-  // isPacked  — is this row DONE? Drives the tick and the strike-through, so a
-  //             category isn't crossed off until it's genuinely covered.
-  // hasPacked — is anything in the bag for it? Drives the Packed tab, because
-  //             one tank you chose from your closet is something you packed,
-  //             and a view called "Packed" that hides it makes the act of
-  //             adding it feel like it did nothing.
-  //
-  // A half-packed row therefore appears under BOTH Packed (here's what you've
-  // put in) and Needed (here's what's still missing). That overlap is the
-  // honest answer — the alternative is a row that's invisible in the one place
-  // you'd look for what you've done.
+  // Is this row DONE: ticked by hand, or enough real pieces chosen for it. A
+  // half-packed row isn't crossed off; it stays under "Not packed" and says how
+  // many are picked.
   const isPacked = (it) => {
     if (it.packed) return true;
     const n = (it.pieces || []).length;
     return n > 0 && n >= neededFor(it);
   };
-  const hasPacked = (it) => !!it.packed || (it.pieces || []).length > 0;
 
-  // One-tap closet add from the suggested feed. Resolves the item to the
-  // wardrobe archetype with the same kind (falling back to category) so the
-  // piece lands in the closet exactly as if it had come through the swipe
-  // deck — same id, same shape, editable in the closet screen afterwards.
-  // Manual quantity override. recommendFor stays pure — the suggestion is
-  // still computed from trip length and weather — and the user's number is
-  // stored alongside it. Stepping back to the suggested value clears the
-  // override, so the item resumes adjusting itself when the trip changes.
-  // How many of this the user actually has for the trip. This is deliberately
-  // NOT the recommendation — recommendFor still owns that, and it stays visible
-  // and keeps responding to the itinerary. Setting this back to the closet
-  // count clears the override so the row resumes tracking the closet.
-  const setHaveQty = (id, next, closetQty) => {
-    const n = Math.max(0, Math.min(30, next));
-    setSuggested((list) =>
-      list.map((i) => (i.id === id ? { ...i, haveQty: n === closetQty ? undefined : n } : i))
-    );
-  };
+  // An answer about this trip only, kept on the row. Used when photos already
+  // speak for the closet, where a remembered count would be ignored.
+  const setHaveQty = (id, n) => setSuggested((list) => list.map((i) => (i.id === id ? { ...i, haveQty: n } : i)));
+  const setLeftOut = (ids, out) => setSuggested((list) => list.map((i) => (ids.includes(i.id) ? { ...i, out } : i)));
 
   // Step 2 edits the CLOSET, not this trip. `haveQty` is a per-trip override
   // stored in the trip snapshot, so answering "what do you already have" with
   // it would be forgotten on the next trip, and "FLY knows what you already
   // own" is half the product. Takes a list so that several answers are one save.
   const setOwnedCounts = useCallback((list) => {
+    const next = { ...exact };
+    list.forEach(({ type, qty, short }) => { if (short) next[type.id] = qty; else delete next[type.id]; });
+    setExact(next);
+    try { localStorage.setItem(OWNED_EXACT_KEY, JSON.stringify(next)); } catch {}
     setWardrobe((w) => {
       const answers = new Map(list.map((x) => [x.type.id, x]));
       const kept = w
@@ -1705,7 +1818,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     // Drop any stale per-trip override so the packing rows follow the closet.
     const ids = new Set(list.map((x) => x.type.id));
     setSuggested((rows) => rows.map((i) => (i.haveQty != null && ids.has(archetypeFor(i)?.id) ? { ...i, haveQty: undefined } : i)));
-  }, [setWardrobe]);
+  }, [setWardrobe, exact]);
 
   // Garment ids live on the packing row, so they persist with everything else:
   // `suggested` is written whole to fly_trip_v1 and into the saved trip
@@ -1726,18 +1839,6 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     );
   };
 
-  const addToCloset = (item) => {
-    fly("closet_add", { surface: "feed", kind: item.kind || "unknown" });
-    const archetype =
-      (item.kind && WARDROBE_ARCHETYPES.find((a) => a.kind === item.kind)) ||
-      WARDROBE_ARCHETYPES.find((a) => a.category === item.category);
-    if (!archetype) return;
-    setWardrobe((w) => {
-      const existing = w.find((x) => x.id === archetype.id);
-      if (existing) return w.map((x) => (x.id === archetype.id ? { ...x, qty: (x.qty || 0) + 1 } : x));
-      return [...w, { ...archetype, qty: 1 }];
-    });
-  };
   const toggleOther = (id) => setOther((s) => s.map((i) => (i.id === id ? { ...i, packed: !i.packed } : i)));
 
   // Location-relevant "everything else": the adapter row adapts to the trip's
@@ -1745,13 +1846,20 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   // length — so the tally and the list only ever reflect what's actually shown.
   const coastalDays = legs.filter((l) => l.coastal).reduce((s, l) => s + (l.nights || 0), 0);
   const adapterInfo = adapterEssentialFor(countries);
-  const visibleSuggested = suggested.filter((it) => recommendFor(it, conditions, legs, tripDays, occasions).show);
+  const forTrip = suggested.filter((it) => recommendFor(it, conditions, legs, tripDays, occasions).show);
+  const leftOut = forTrip.filter((it) => it.out);
+  const visibleSuggested = forTrip.filter((it) => !it.out);
   // A suggested entry with no clothing category isn't a garment — sunscreen,
   // repellent, an umbrella, socks, sleepwear. Those belong under "everything
   // else" with the other essentials, not in the clothing list. They stay in
   // `suggested` state so packing, quantities and persistence are untouched;
   // only where they render changes.
   const clothingSuggested = visibleSuggested.filter((it) => it.category);
+
+  // What's owned, missing or still a question, row by row.
+  const owned = ownershipByRow(clothingSuggested.map((item) => ({ item, need: neededFor(item) })), wardrobe, garments, exact);
+  const toFind = clothingSuggested.filter((it) => owned.get(it.id).missing > 0 && !isPacked(it));
+  const toAsk = clothingSuggested.filter((it) => owned.get(it.id).unsure && !isPacked(it));
 
   // A garment doesn't know which packing row it serves, so resolve it the same
   // way ownership does: the first visible clothing row this garment satisfies.
@@ -1795,7 +1903,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     if (conditions) {
       lines.push(
         `${conditions.minLo}–${conditions.maxHi}°C` +
-          (conditions.rainDays > 0
+          (conditions.typical ? " (typical weather)" : conditions.rainDays > 0
             ? `, rain on ${conditions.rainDays} ${conditions.rainDays === 1 ? "day" : "days"}`
             : ", no rain forecast")
       );
@@ -1841,17 +1949,18 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   const visibleOther = other.filter((it) => (it.group ? essentialShows(it, conditions, coastalDays, tripDays) : true));
   const essentialItems = visibleOther.filter((i) => i.group);
   const customItems = visibleOther.filter((i) => !i.group);
-  const essentialsPacked = [...visibleOther, ...nonClothingSuggested].filter(hasPacked).length;
+  const essentialsPacked = [...visibleOther, ...nonClothingSuggested].filter(isPacked).length;
   const essentialsTotal = visibleOther.length + nonClothingSuggested.length;
   const allItems = [...visibleSuggested, ...visibleOther];
   // Extras count. They're things going in the bag, so leaving them out made
   // the tab read "Packed 0" directly above a shoe the user had just packed.
-  // They're never "needed" — nothing asked for them — so Needed is unaffected.
-  const packedCount = allItems.filter(hasPacked).length + extras.length;
+  // They're never "not packed": you put them there yourself.
+  const packedCount = allItems.filter(isPacked).length + extras.length;
+  const totalCount = allItems.length + extras.length;
   const neededCount = allItems.filter((i) => !isPacked(i)).length;
   // One predicate drives every list on the page, so the filter can't drift
   // between the clothing list, the extras and the essentials groups.
-  const inFilter = (it) => packFilter === "all" || (packFilter === "packed" ? hasPacked(it) : !isPacked(it));
+  const inFilter = (it) => packFilter === "all" || (packFilter === "find" ? toFind.includes(it) : !isPacked(it));
 
   const addOther = () => {
     if (!newItem.trim()) return;
@@ -1897,7 +2006,17 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     [countries]
   );
 
-  const shopMatches = useMemo(() => (shopItem ? shopMatchesFor(shopItem, pins, products) : []), [shopItem, pins, products]);
+  const openItem = openRow && clothingSuggested.find((i) => i.id === openRow.id);
+  // Only the thing itself. The matcher widens to the whole category when a kind
+  // isn't stocked, which would answer "gloves" with sunglasses.
+  const shopMatches = useMemo(
+    () => (openItem ? shopMatchesFor(openItem, pins, products).filter((m) => m.item.kind === openItem.kind) : []),
+    [openItem, pins, products]
+  );
+  const openShopping = (item) => {
+    fly("find_it", { surface: "packing", kind: item.kind || "unknown", covered: owned.get(item.id).missing === 0 });
+    setOpenRow({ id: item.id, shopping: true });
+  };
 
   const tripTitle = countries.length === 0
     ? "Your trip"
@@ -1947,146 +2066,39 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
 
   return (
     <div>
-      {/* Trip header. What used to stack in a right-hand column — save button,
-          packed counter — is now one chip row, and the full forecast collapses
-          behind its own summary chip. Mobile was carrying five competing blocks
-          above the feed. */}
       <div className="fly-trip-head">
-      <header style={{ padding: "2px 18px 14px" }}>
-        <h1 style={{ fontFamily: F.disp, fontWeight: 700, fontSize: 30, lineHeight: 1.02, letterSpacing: "-0.02em", margin: 0 }}>
-          {tripTitle}
-        </h1>
-        {/* Nothing here means anything until there's a destination — showing
-            "14d · 28 items" above an empty page was the app contradicting
-            itself. */}
+      <header style={{ padding: "2px 20px 0" }}>
         {timeline.length > 0 && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-          <button className="focus-ring" onClick={() => setShowItinerary(true)} style={{ ...CHIP, cursor: "pointer" }}>
-            {prettyDate(startDate)} – {prettyDate(endDate)}
-            <span style={{ color: C.muted, fontWeight: 500 }}>· {tripDays}d</span>
-          </button>
-          {conditions && (
-            <button
-              className="focus-ring"
-              onClick={() => setShowForecast((v) => !v)}
-              aria-expanded={showForecast}
-              style={{ ...CHIP, cursor: "pointer" }}
-            >
-              <CloudSun size={13} />
-              {conditions.minLo}–{conditions.maxHi}°
-              <span style={{ color: C.muted, fontWeight: 500 }}>
-                · {conditions.rainDays > 0 ? `rain ${conditions.rainDays}d` : "no rain"}
-              </span>
-              <ChevronDown size={12} style={{ transform: showForecast ? "rotate(180deg)" : "none", opacity: 0.6 }} />
-            </button>
-          )}
-        </div>
-        )}
-
-        {/* Trip context. Deliberately a sentence rather than a row of chips:
-            it reads as something the user told the app, which is what makes
-            the occasion rows below feel earned rather than random. */}
-        {timeline.length > 0 && (
-          <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginTop: 14, paddingBottom: 12, borderBottom: `1px solid ${C.line}` }}>
-            <span style={{ fontFamily: F.sans, fontSize: 13, color: C.muted, flexShrink: 0 }}>Trip context</span>
-            <span style={{ flex: 1, minWidth: 0 }}>
-              {occasionSummary(occasions) ? (
-                <span style={{ fontFamily: F.sans, fontSize: 13.5, fontWeight: 600, color: C.ink }}>
-                  {occasionSummary(occasions)}
-                </span>
-              ) : (
-                <button
-                  className="focus-ring"
-                  onClick={() => setShowContext(true)}
-                  style={{ ...TEXT_LINK, fontFamily: F.sans, fontSize: 13.5, cursor: "pointer", background: "none", border: "none", padding: 0, textDecoration: "underline" }}
-                >
-                  What are you doing there?
-                </button>
-              )}
-            </span>
-            {occasionSummary(occasions) && (
-              <button
-                className="focus-ring"
-                onClick={() => setShowContext(true)}
-                style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: F.sans, fontSize: 13, color: C.muted, textDecoration: "underline", flexShrink: 0 }}
-              >
-                edit
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Packing filter — one control, not three chips.
-            As three separate chips this read as three independent buttons and
-            it wasn't obvious that picking one deselected the others. A single
-            track with the active segment raised in white is the standard
-            "choose one view" idiom, so it needs no explaining. It still
-            doubles as the progress readout, which is why the counts are
-            inline rather than in a separate chip. */}
-        {timeline.length > 0 && allItems.length > 0 && (
-          <div
-            role="tablist"
-            aria-label="Filter the packing list"
-            style={{ display: "flex", marginTop: 12, background: C.wash, border: `1px solid ${C.line}`, borderRadius: 12, padding: 3 }}
-          >
-            {[
-              // Extras are on the list too, so they belong in the total.
-              { id: "all", label: "All", n: allItems.length + extras.length },
-              { id: "packed", label: "Packed", n: packedCount },
-              { id: "needed", label: "Needed", n: neededCount },
-            ].map((f) => {
-              const on = packFilter === f.id;
-              return (
-                <button
-                  key={f.id}
-                  role="tab"
-                  aria-selected={on}
-                  className="focus-ring"
-                  onClick={() => setPackFilter(f.id)}
-                  style={{
-                    flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-                    padding: "9px 4px", border: "none", borderRadius: 9, cursor: "pointer",
-                    fontFamily: F.sans, fontSize: 13, fontWeight: 600, letterSpacing: "0.01em",
-                    // The raised white segment is what makes the active state
-                    // legible without colour; the inactive ones stay flat.
-                    background: on ? C.canvas : "transparent",
-                    color: on ? C.ink : C.muted,
-                    boxShadow: on ? "0 1px 2px rgba(23,21,18,.08)" : "none",
-                  }}
-                >
-                  {f.label}
-                  <span style={{ color: on ? C.muted : C.muted, fontWeight: 500 }}>{f.n}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Trip actions on their own line: destructive-ish on the left as a
-            quiet text link, the committing action on the right as the only
-            solid button on the screen. Mixed in with the filter chips these
-            two were competing with a filter for attention. */}
-        {timeline.length > 0 && (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
             {/* Only offered once this trip is saved — before that, "new trip"
                 would just discard what you're working on. */}
-            {onNewTrip ? (
-              <button
-                className="focus-ring"
-                onClick={onNewTrip}
-                style={{ display: "inline-flex", alignItems: "center", gap: 5, background: "none", border: "none", padding: "6px 0", cursor: "pointer", fontFamily: F.sans, fontSize: 13.5, fontWeight: 600, color: C.accent }}
-              >
-                <Plus size={13} /> New trip
+            {onNewTrip && (
+              <button type="button" className="focus-ring" onClick={onNewTrip} style={{ ...ROW_ACTION, border: "none", padding: 0, gap: 5 }}>
+                <Plus size={14} /> New trip
               </button>
-            ) : <span />}
-            <button
-              className="focus-ring"
-              onClick={handleSaveTrip}
-              style={{ display: "inline-flex", alignItems: "center", gap: 6, background: C.ink, color: C.canvas, border: "none", borderRadius: 999, padding: "11px 20px", cursor: "pointer", fontFamily: F.sans, fontSize: 13.5, fontWeight: 600 }}
-            >
-              {justSaved ? <><Check size={13} /> Saved</> : <><Luggage size={13} /> {savedTripId ? "Update" : "Save"}</>}
+            )}
+            <span style={{ flex: 1 }} />
+            <button type="button" className="focus-ring" onClick={() => setShowExport(true)} style={ROW_ACTION}>Copy list</button>
+            <button type="button" className="focus-ring" onClick={handleSaveTrip} style={{ ...ROW_ACTION, background: C.ink, borderColor: C.ink, color: C.canvas, gap: 5 }}>
+              {justSaved ? <><Check size={14} /> Saved</> : savedTripId ? "Update" : "Save"}
             </button>
           </div>
+        )}
+        <h1 style={{ fontFamily: F.disp, fontWeight: 700, fontSize: 30, lineHeight: 1.05, letterSpacing: "-0.02em", margin: 0 }}>
+          {tripTitle}
+        </h1>
+        {timeline.length > 0 && (
+          <>
+            <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+              <button type="button" className="focus-ring" onClick={() => setShowItinerary(true)} aria-label={`Change dates or places: ${prettyDate(startDate)} to ${prettyDate(endDate)}`} style={{ ...ROW_ACTION, background: C.wash }}>
+                {prettyDate(startDate)} to {prettyDate(endDate)}
+              </button>
+              <button type="button" className="focus-ring" onClick={() => setShowContext(true)} aria-label="Change what you're doing there" style={{ ...ROW_ACTION, background: C.wash, whiteSpace: "normal", textAlign: "left" }}>
+                {OCCASIONS.filter((o) => occasions.includes(o.id)).map((o) => o.label).join(", ") || "Add plans"}
+              </button>
+            </div>
+            <WeatherStrip key={`${startDate}:${endDate}`} forecast={forecast} past={tripEnded} onRetry={retryWeather} onAddCity={() => setShowItinerary(true)} />
+          </>
         )}
 
         {showContext && (
@@ -2111,21 +2123,10 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
         </div>
       )}
 
-      {showForecast && timeline.length > 0 && (
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 12 }}>
-            {timeline.map((t) => (
-              <button key={t.key} className="nav-tab focus-ring" onClick={() => setActiveKey(t.key)} style={{ ...CHIP, cursor: "pointer", background: activeKey === t.key ? C.ink : C.wash, color: activeKey === t.key ? C.canvas : C.ink, borderColor: activeKey === t.key ? C.ink : C.line }}>
-                <MapPin size={12} />
-                {t.label}
-                {t.approximate && <span style={{ fontSize: 9, opacity: 0.7 }}>~</span>}
-              </button>
-            ))}
-          </div>
-        )}
       </header>
       </div>
 
-      <div style={{ padding: "26px 32px 60px", maxWidth: 820 }}>
+      <div style={{ padding: timeline.length > 0 ? "18px 20px 60px" : "26px 32px 60px", maxWidth: 820 }}>
         {timeline.length === 0 ? (
           /* The first thing anyone sees. It has two jobs: start a trip, and
              explain what the other three tabs are for — because with no trip
@@ -2206,490 +2207,204 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
             </div>
           </section>
         )}
-        {/* Weather detail, collapsed by default — the header chip carries the
-            summary. This strip was the single biggest block above the feed. */}
-        {showForecast && (
-        <section style={{ marginBottom: 32 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
-            <span style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", textTransform: "uppercase", color: "#171512" }}>
-              {active ? `${active.label} · ${prettyDate(active.start)}–${prettyDate(active.end)}` : "no destination yet"}
-            </span>
-            {current && current !== "loading" && current !== "error" && current.source === "seasonal" && (
-              <span style={{ fontSize: 10, fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.14em", background: "#F6F5F3", color: "#8C8880", padding: "2px 8px", borderRadius: 0 }}>
-                seasonal average
-              </span>
-            )}
-            {active?.approximate && (
-              <span style={{ fontSize: 10, fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.14em", background: "#F6F5F3", color: "#171512", padding: "2px 8px", borderRadius: 0 }}>
-                approximate — add stops in {active.label} for accuracy
-              </span>
-            )}
+        {/* How far along you are, and the one thing to do next. */}
+        <section aria-label="Progress">
+          <div style={{ fontFamily: F.sans, fontSize: 15 }}><b>{packedCount} of {totalCount}</b> packed</div>
+          <div aria-hidden="true" style={{ height: 6, borderRadius: 3, background: C.line, margin: "8px 0 10px", overflow: "hidden" }}>
+            <div style={{ height: "100%", borderRadius: 3, background: C.ink, width: `${totalCount ? (packedCount / totalCount) * 100 : 0}%` }} />
           </div>
-
-          {!active ? (
-            <div style={{ fontSize: 13, color: "#8C8880" }}>Add a country or a stop to see weather.</div>
-          ) : active.lat == null ? (
-            <div style={{ fontSize: 13, color: "#8C8880" }}>Add a stop in {active.label} for a forecast.</div>
-          ) : !current || current === "loading" ? (
-            <div style={{ fontSize: 13, color: "#8C8880" }}>Checking the forecast…</div>
-          ) : current === "error" ? (
-            <div style={{ fontSize: 13, color: "#9E3B52" }}>Couldn't load weather for {active.label}.</div>
-          ) : (
-            <div style={{ display: "flex", gap: 10, overflowX: "auto", paddingBottom: 4 }}>
-              {weatherDays.map((d) => (
-                <div key={d.date} style={{ background: "#F6F5F3", borderRadius: 0, padding: "14px 16px", minWidth: 88, flexShrink: 0, textAlign: "center", border: "1px solid #ECEAE6" }}>
-                  <div style={{ fontSize: 11, color: "#8C8880", marginBottom: 8 }}>{prettyDate(d.date)}</div>
-                  <div style={{ display: "flex", justifyContent: "center", marginBottom: 8 }}>
-                    <WeatherIcon icon={d.icon} size={20} color={d.icon === "rain" ? "#171512" : "#171512"} />
-                  </div>
-                  <div style={{ fontFamily: FONT_MONO, letterSpacing: "0.22em", fontSize: 10.5, fontWeight: 600 }}>{d.hi}°</div>
-                  <div style={{ fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.22em", fontSize: 10.5, color: "#8C8880" }}>{d.lo}°</div>
-                </div>
-              ))}
-            </div>
-          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <p style={{ flex: 1, margin: 0, fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.45, color: C.soft }}>
+              {toFind.length > 0 && <>To find: {toFind.slice(0, 3).map((i) => i.label.toLowerCase()).join(", ")}{toFind.length > 3 ? ` and ${toFind.length - 3} more` : ""}. </>}
+              {toAsk.length > 0
+                ? `${toFind.length > 0 ? "" : "FLY can show what's missing once it knows what you own. "}${plural(toAsk.length, "item")} to check.`
+                : toFind.length === 0 && conditions && !tripEnded ? "You have all the clothes this trip needs." : ""}
+            </p>
+            {toAsk.length > 0
+              ? <button type="button" className="focus-ring" onClick={() => setShowOwned(true)} style={ROW_ACTION}>Check them</button>
+              : <button type="button" className="focus-ring" onClick={openCloset} style={ROW_ACTION}>Edit closet</button>}
+          </div>
         </section>
+
+        {timeline.length > 0 && allItems.length > 0 && (
+          <div role="group" aria-label="Filter the packing list" style={{ display: "flex", marginTop: 16, background: C.wash, borderRadius: 13, padding: 3 }}>
+            {[
+              { id: "all", label: "Everything", n: totalCount },
+              { id: "left", label: "Not packed", n: neededCount },
+              { id: "find", label: "To find", n: toFind.length },
+            ].map((f) => {
+              const on = packFilter === f.id;
+              return (
+                <button key={f.id} type="button" aria-pressed={on} className="focus-ring" onClick={() => setPackFilter(f.id)}
+                  style={{ flex: "1 1 auto", minHeight: 42, padding: "0 6px", border: "none", borderRadius: 10, fontFamily: F.sans, fontSize: 13, fontWeight: 600, whiteSpace: "nowrap", background: on ? C.canvas : "transparent", color: on ? C.ink : C.soft, boxShadow: on ? "0 1px 2px rgba(23,21,18,.08)" : "none" }}>
+                  {f.label} <span style={{ fontWeight: 500, color: C.soft }}>{f.n}</span>
+                </button>
+              );
+            })}
+          </div>
         )}
 
         {/* packing */}
-        <section style={{ marginBottom: 32 }}>
-          {/* Section head. The closet action only shows when the closet is
-              empty — once it's set up, the coverage line on each row says
-              everything that button used to. */}
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
-            <span style={{ fontFamily: F.sans, fontSize: 11, fontWeight: 600, letterSpacing: "0.12em", textTransform: "uppercase", color: C.muted }}>
-              What to pack
-            </span>
-            {/* Offered while the packing list has nothing to check against.
-                Counts both models — someone who photographed their wardrobe in
-                the Closet tab shouldn't be told to set one up. Once there's
-                something to match against, the per-row coverage line says
-                everything this button used to. */}
-            {wardrobe.length === 0 && garments.length === 0 ? (
-              <button className="focus-ring" onClick={openCloset} style={{ ...CHIP, cursor: "pointer" }}>
-                <Luggage size={12} /> Set up your closet
-              </button>
-            ) : (
-              <button className="focus-ring" onClick={openCloset} style={{ ...CHIP, cursor: "pointer", color: C.muted }}>
-                <Luggage size={12} /> Edit closet
-              </button>
-            )}
-            {(clothingSuggested.length > 0 || extraPieces.length > 0) && (
-              <button
-                className="focus-ring"
-                onClick={() => setShowExport(true)}
-                style={{ ...CHIP, cursor: "pointer", color: C.muted }}
-              >
-                <ExternalLink size={12} /> Copy list
-              </button>
-            )}
-            {garments.length > 0 && (
-              <button
-                className="focus-ring"
-                onClick={() => setShowPackCloset(true)}
-                style={{ ...CHIP, cursor: "pointer", background: C.ink, color: C.canvas, borderColor: C.ink }}
-              >
-                <Plus size={12} /> Pack from closet
-              </button>
-            )}
-          </div>
+        <section aria-label="Packing list" style={{ marginBottom: 28 }}>
           {/* Back from the trip. One question, asked once, in the past tense —
               which is the only tense it has an answer in. r/HerOneBag posters
               already annotate "DNU" in their own spreadsheets; this is that,
               without the spreadsheet. */}
           {tripEnded && (
-            <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "0 0 12px", padding: "11px 14px", background: reviewing ? C.ink : C.wash, borderRadius: 12 }}>
-              <span style={{ flex: 1, minWidth: 0, fontFamily: F.sans, fontSize: 12.5, lineHeight: 1.4, color: reviewing ? C.canvas : C.ink }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "16px 0 0", padding: "11px 14px", background: reviewing ? C.ink : C.wash, borderRadius: 14 }}>
+              <span style={{ flex: 1, minWidth: 0, fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.4, color: reviewing ? C.canvas : C.ink }}>
                 {reviewing
                   ? `Tap anything you didn't use.${dnu.length > 0 ? ` ${dnu.length} marked.` : ""}`
-                  : "You're back — what never came out of the bag?"}
+                  : "You're back! What never came out of the bag?"}
               </span>
-              <button
-                className="focus-ring"
-                onClick={() => setReviewing((v) => !v)}
-                style={{ flexShrink: 0, background: reviewing ? C.canvas : C.ink, color: reviewing ? C.ink : C.canvas, border: "none", borderRadius: 9, padding: "7px 13px", cursor: "pointer", fontFamily: F.sans, fontSize: 12.5, fontWeight: 600 }}
-              >
-                {reviewing ? "Done" : "Review"}
-              </button>
+              <button type="button" className="focus-ring" onClick={() => setReviewing((v) => !v)} style={ROW_ACTION}>{reviewing ? "Done" : "Review"}</button>
             </div>
           )}
 
-          {conditions && (
-            <p style={{ fontFamily: F.sans, fontSize: 11.5, color: C.muted, margin: "0 0 10px" }}>
-              Based on {conditions.minLo}–{conditions.maxHi}°C{conditions.rainDays > 0 ? `, rain on ${conditions.rainDays} ${conditions.rainDays === 1 ? "day" : "days"}` : ", no rain forecast"}.
-            </p>
-          )}
-          {/* Packing list. A list, not a shopping grid — the job here is working
-              through what to pack, so each row stays scannable: thumbnail, what
-              it is, why it's suggested, and whether your closet covers it.
-              Browsing and buying live in the Feed. */}
-          <div style={{ marginTop: conditions ? 4 : 12 }}>
-            {clothingSuggested.filter(inFilter).map((item) => {
-              const rec = recommendFor(item, conditions, legs, tripDays, occasions);
-              const hasCloset = wardrobe.length > 0 || garments.length > 0;
-              const trackable = !!item.category && hasCloset;
-              // Two separate numbers. `needed` is what the trip calls for and
-              // always comes from recommendFor, so editing the itinerary keeps
-              // updating it. `have` is how many the user actually has, which
-              // starts from their closet and is what the stepper edits.
-              const needed = rec.qty != null ? rec.qty : 1;
-              const ownedQty = ownedCountFor(item, wardrobe, garments);
-              const have = item.haveQty != null ? item.haveQty : ownedQty;
-              const covered = have >= needed;
-              // The SHOPPING gap: what you still need to acquire. Driven by
-              // ownership, so it's what decides whether we offer to sell.
-              const gap = Math.max(0, needed - have);
-              // Garments that fit this row, and the ones already chosen for it.
-              // Filtered against live garments so deleting a photo can't leave
-              // a dangling thumbnail on a trip.
-              const matchingPieces = closetMatchesFor(item, garments);
-              const chosenPieces = (item.pieces || [])
-                .map((id) => garments.find((g) => g.id === id))
-                .filter(Boolean);
-              // The PACKING gap: what's still to go in the bag. This is the one
-              // that drops when you add a garment from your closet — owning a
-              // tank and having packed it are different facts.
-              const toPack = Math.max(0, needed - chosenPieces.length);
+          {(() => {
+            // Rows and the pieces you added yourself sit in the same groups: an
+            // extra is a packing list item, not a separate concept.
+            let rows = clothingSuggested.filter(inFilter);
+            let added = packFilter === "all" ? extraPieces : [];
+            return OWNED_GROUPS.map((g) => {
+              const mine = rows.filter((r) => g.has(r)), mineToo = added.filter((x) => g.has(x));
+              rows = rows.filter((r) => !mine.includes(r));
+              added = added.filter((x) => !mineToo.includes(x));
+              if (mine.length + mineToo.length === 0) return null;
               return (
-                <div
-                  key={item.id}
-                  className="item-row"
-                  style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 0", borderTop: `1px solid ${C.line}` }}
-                >
-                  <div style={{ width: 46, height: 58, borderRadius: 9, overflow: "hidden", flexShrink: 0, background: C.wash, display: "grid", placeItems: "center", padding: 4 }}>
-                    <ProductVisual kind={item.kind} color={C.line} height="100%" radius={0} fit="contain" />
-                  </div>
-
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontFamily: F.sans, fontSize: 13.5, fontWeight: 600, lineHeight: 1.3, opacity: isDnu(item.id) ? 0.4 : isPacked(item) ? 0.45 : 1, textDecoration: isPacked(item) || isDnu(item.id) ? "line-through" : "none" }}>
-                      {item.label}
-                      {rec.qty != null && (
-                        <span style={{ color: C.muted, fontWeight: 500 }}> ×{needed}</span>
+                <div key={g.label}>
+                  <h2 style={{ fontFamily: F.disp, fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em", margin: "24px 0 6px" }}>{g.label}</h2>
+                  {mine.map((item) => (
+                    <PackRow
+                      key={item.id}
+                      item={item}
+                      rec={recommendFor(item, conditions, legs, tripDays, occasions)}
+                      own={owned.get(item.id)}
+                      // Filtered against live garments so deleting a photo can't
+                      // leave a dangling thumbnail on a trip.
+                      pieces={(item.pieces || []).map((id) => garments.find((x) => x.id === id)).filter(Boolean)}
+                      packed={isPacked(item)}
+                      dnu={isDnu(item.id)}
+                      reviewing={reviewing}
+                      onTick={() => toggleSuggested(item.id)}
+                      onOpen={() => setOpenRow({ id: item.id, shopping: false })}
+                      onFind={() => openShopping(item)}
+                      onDnu={() => toggleDnu(item.id)}
+                    />
+                  ))}
+                  {mineToo.map((x) => (
+                    <div key={x.id} className="item-row" style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderTop: `1px solid ${C.line}` }}>
+                      <PackTick on label={x.name || "This piece"} onToggle={() => setExtras((cur) => cur.filter((id) => id !== x.id))} />
+                      <span style={{ width: 40, height: 48, borderRadius: 10, overflow: "hidden", flexShrink: 0, background: x.colour || C.wash }}>
+                        {x.photo && <GarmentPhoto photo={x.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
+                      </span>
+                      <span style={{ flex: 1, minWidth: 0, fontFamily: F.sans }}>
+                        <span style={{ display: "block", fontSize: 15, fontWeight: 600, lineHeight: 1.3, color: C.soft, textDecoration: "line-through" }}>{x.name || x.category || "Piece"}</span>
+                        <span style={{ display: "block", fontSize: 12.5, color: C.soft, marginTop: 1 }}>Added from your closet</span>
+                      </span>
+                      {reviewing ? <DnuButton on={isDnu(x.id)} onClick={() => toggleDnu(x.id)} /> : (
+                        <button type="button" className="focus-ring" onClick={() => setExtras((cur) => cur.filter((id) => id !== x.id))} aria-label={`Remove ${x.name || "this piece"} from the trip`}
+                          style={{ width: 44, height: 44, flexShrink: 0, background: "none", border: "none", padding: 0, color: C.soft, display: "grid", placeItems: "center" }}>
+                          <X size={16} />
+                        </button>
                       )}
                     </div>
-                    <div style={{ fontFamily: F.sans, fontSize: 11.5, color: C.muted, marginTop: 1, lineHeight: 1.35 }}>{rec.reason}</div>
-                    {rec.qty != null && (
-                      <div style={{ display: "flex", alignItems: "center", gap: 9, marginTop: 5, flexWrap: "wrap" }}>
-                        <Stepper
-                          value={have}
-                          min={0}
-                          overridden={item.haveQty != null}
-                          onChange={(n) => setHaveQty(item.id, n, ownedQty)}
-                          label={item.label}
-                        />
-                        <span style={{ fontFamily: F.sans, fontSize: 10.5, fontWeight: 600, color: covered ? C.muted : C.accent }}>
-                          {covered ? "packed" : `${gap} more needed`}
-                        </span>
-                      </div>
-                    )}
-                    {trackable && have === ownedQty && ownedQty > 0 && (
-                      <div style={{ fontFamily: F.sans, fontSize: 10.5, color: C.muted, marginTop: 3 }}>
-                        From your closet
-                      </div>
-                    )}
-
-                    {/* The actual pieces going in the bag. Only offered when
-                        there are photographed garments that fit this row —
-                        otherwise it's a button that opens an empty picker. */}
-                    {matchingPieces.length > 0 && (
-                      <button
-                        className="focus-ring"
-                        onClick={(e) => { e.stopPropagation(); setPiecesFor(item); }}
-                        style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 7, background: "none", border: "none", padding: 0, cursor: "pointer" }}
-                      >
-                        {chosenPieces.length > 0 ? (
-                          <>
-                            {chosenPieces.slice(0, 4).map((g) => (
-                              <span key={g.id} style={{ width: 26, height: 32, borderRadius: 6, overflow: "hidden", background: C.wash, flexShrink: 0, display: "block" }}>
-                                {g.photo
-                                  ? <GarmentPhoto photo={g.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-                                  : <span style={{ display: "block", width: "100%", height: "100%", background: g.colour || C.line }} />}
-                              </span>
-                            ))}
-                            {chosenPieces.length > 4 && (
-                              <span style={{ fontFamily: F.sans, fontSize: 11, color: C.muted }}>+{chosenPieces.length - 4}</span>
-                            )}
-                            <span style={{ fontFamily: F.sans, fontSize: 11, fontWeight: 600, color: toPack === 0 ? C.muted : C.ink, marginLeft: 2 }}>
-                              {toPack === 0 ? "all packed" : `${toPack} still to pack`}
-                            </span>
-                          </>
-                        ) : (
-                          <span style={{ fontFamily: F.sans, fontSize: 11.5, fontWeight: 600, color: C.muted, textDecoration: "underline" }}>
-                            Choose from your closet
-                          </span>
-                        )}
-                      </button>
-                    )}
-                  </div>
-
-                  {reviewing && (
-                    <button
-                      className="focus-ring"
-                      onClick={(e) => { e.stopPropagation(); toggleDnu(item.id); }}
-                      aria-pressed={isDnu(item.id)}
-                      style={{ flexShrink: 0, background: isDnu(item.id) ? C.accent : "transparent", color: isDnu(item.id) ? C.canvas : C.muted, border: `1px solid ${isDnu(item.id) ? C.accent : C.line}`, borderRadius: 9, padding: "6px 10px", cursor: "pointer", fontFamily: F.sans, fontSize: 11.5, fontWeight: 600 }}
-                    >
-                      {isDnu(item.id) ? "DNU" : "Didn't use"}
-                    </button>
-                  )}
-
-                  {/* Two different invitations, deliberately weighted.
-                      A gap gets the solid button: this is the thing the trip
-                      actually needs, and it's the one that earns.
-                      A covered row still gets a quiet link, because owning
-                      seven tops has never stopped anyone wanting to look at
-                      new ones — and hiding shopping entirely on a covered row
-                      treats a wardrobe as a checklist rather than a wardrobe.
-                      What it must NOT do is imply a need that isn't there, so
-                      it's a muted text link, not a CTA. */}
-                  {/* Every row gets Find it, gap or no gap — owning enough
-                      tops doesn't stop anyone wanting new ones. It opens the
-                      picker RIGHT HERE rather than jumping to the Feed: this
-                      is a task, and bouncing someone out of their packing list
-                      loses their place in it. The Feed is one tap further, via
-                      "Browse more" inside the picker, for when our picks
-                      aren't what they wanted. */}
-                  {item.category && (
-                    <button
-                      className="focus-ring"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        fly("find_it", { surface: "packing", kind: item.kind || "unknown", covered: gap === 0 });
-                        setShopItem({ ...item, _needed: needed, _owned: have, _gap: gap });
-                      }}
-                      style={{ ...CHIP, cursor: "pointer", flexShrink: 0, background: C.ink, color: C.canvas, borderColor: C.ink }}
-                    >
-                      Find it
-                    </button>
-                  )}
-
-                  <div
-                    className="checkbox focus-ring"
-                    role="checkbox"
-                    tabIndex={0}
-                    aria-checked={isPacked(item)}
-                    aria-label={`Mark ${item.label} as ${isPacked(item) ? "not packed" : "packed"}`}
-                    onClick={() => toggleSuggested(item.id)}
-                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") toggleSuggested(item.id); }}
-                    style={{ width: 22, height: 22, borderRadius: "50%", border: `1.5px solid ${isPacked(item) ? C.ink : C.line}`, background: isPacked(item) ? C.ink : "transparent", display: "grid", placeItems: "center", flexShrink: 0, cursor: "pointer" }}
-                  >
-                    {isPacked(item) && <Check size={12} color={C.canvas} />}
-                  </div>
+                  ))}
                 </div>
               );
-            })}
-            {/* Pieces added from the closet that no suggested row covers.
-                Appended to the SAME list with the SAME row layout — an extra is
-                a packing list item, not a separate concept, and giving it its
-                own section made it look like something else. Never shown under
-                Needed: nothing asked for them. */}
-            {packFilter !== "needed" && extraPieces.map((g) => (
-              <div
-                key={g.id}
-                className="item-row"
-                style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 0", borderTop: `1px solid ${C.line}` }}
-              >
-                <div style={{ width: 46, height: 58, borderRadius: 9, overflow: "hidden", flexShrink: 0, background: C.wash }}>
-                  {g.photo
-                    ? <GarmentPhoto photo={g.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-                    : <span style={{ display: "block", width: "100%", height: "100%", background: g.colour || C.line }} />}
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontFamily: F.sans, fontSize: 13.5, fontWeight: 600, lineHeight: 1.3, opacity: isDnu(g.id) ? 0.4 : 0.45, textDecoration: "line-through" }}>
-                    {g.name || g.category || "Piece"}
-                  </div>
-                  <div style={{ fontFamily: F.sans, fontSize: 11.5, color: isDnu(g.id) ? C.accent : C.muted, marginTop: 1, lineHeight: 1.35 }}>
-                    {isDnu(g.id) ? "didn't use" : "added from your closet"}
-                  </div>
-                </div>
-                {reviewing && (
-                  <button
-                    className="focus-ring"
-                    onClick={() => toggleDnu(g.id)}
-                    aria-pressed={isDnu(g.id)}
-                    style={{ flexShrink: 0, background: isDnu(g.id) ? C.accent : "transparent", color: isDnu(g.id) ? C.canvas : C.muted, border: `1px solid ${isDnu(g.id) ? C.accent : C.line}`, borderRadius: 9, padding: "6px 10px", cursor: "pointer", fontFamily: F.sans, fontSize: 11.5, fontWeight: 600 }}
-                  >
-                    {isDnu(g.id) ? "DNU" : "Didn't use"}
-                  </button>
-                )}
-                <button
-                  className="focus-ring"
-                  onClick={() => setExtras((cur) => cur.filter((x) => x !== g.id))}
-                  aria-label={`Remove ${g.name || "this piece"} from the trip`}
-                  style={{ background: "none", border: "none", padding: 6, cursor: "pointer", color: C.muted, flexShrink: 0, display: "grid", placeItems: "center" }}
-                >
-                  <X size={15} />
-                </button>
-                {/* Always ticked: it's on the list because you put it there. */}
-                <div
-                  aria-label={`${g.name || "This piece"} is packed`}
-                  style={{ width: 22, height: 22, borderRadius: "50%", border: `1.5px solid ${C.ink}`, background: C.ink, display: "grid", placeItems: "center", flexShrink: 0 }}
-                >
-                  <Check size={12} color={C.canvas} />
-                </div>
-              </div>
-            ))}
+            });
+          })()}
 
-            {/* "Nothing packed yet" must not appear above an extra the user
-                just packed — the extras above are packed things. */}
-            {clothingSuggested.filter(inFilter).length === 0 &&
-              !(packFilter === "packed" && extraPieces.length > 0) && (
-              <p style={{ fontFamily: F.sans, fontSize: 13, color: C.muted, padding: "18px 0 4px", margin: 0 }}>
-                {packFilter === "packed" ? "Nothing packed yet." : "Everything on this list is packed."}
-              </p>
-            )}
-          </div>
+          {clothingSuggested.filter(inFilter).length === 0 && packFilter !== "all" && (
+            <p style={{ fontFamily: F.sans, fontSize: 14, color: C.soft, padding: "20px 0 4px", margin: 0 }}>
+              {packFilter === "left" ? "All your clothes are packed."
+                : toAsk.length > 0 ? "Nothing to find so far. Check what you own to be sure." : "Nothing left to find. You have what this trip needs."}
+            </p>
+          )}
+
+          {garments.length > 0 && (
+            <button type="button" className="focus-ring" onClick={() => setShowPackCloset(true)} style={{ ...ROW_ACTION, gap: 6, marginTop: 14 }}>
+              <Plus size={14} /> Pack from your closet photos
+            </button>
+          )}
+          {leftOut.length > 0 && (
+            <p style={{ fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.5, color: C.soft, margin: "14px 0 0" }}>
+              Left out: {leftOut.map((i) => i.label.toLowerCase()).join(", ")}.{" "}
+              <button type="button" className="focus-ring" onClick={() => setLeftOut(leftOut.map((i) => i.id), undefined)} style={{ background: "none", border: "none", padding: "8px 0", fontFamily: F.sans, fontSize: 13.5, fontWeight: 600, color: C.ink, textDecoration: "underline" }}>Put back</button>
+            </p>
+          )}
         </section>
 
         {/* everything else — collapsed by default so it never crowds the core
             clothing list. Grouped travel essentials, tailored to the trip's
             weather, coast, length and destination (adapter type). */}
+        {packFilter !== "find" && (
         <section>
-          <button
-            className="focus-ring"
-            onClick={() => setShowEssentials((v) => !v)}
-            aria-expanded={showEssentials}
-            style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, background: "#F6F5F3", border: "1px solid #ECEAE6", borderRadius: 0, padding: "14px 16px", textAlign: "left" }}
-          >
-            <span style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-              <Luggage size={15} color="#171512" style={{ flexShrink: 0 }} />
-              <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                <span style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", textTransform: "uppercase", color: "#171512" }}>everything else</span>
-                <span style={{ fontSize: 13, color: "#8C8880", marginTop: 2 }}>Essentials, tech & toiletries — tailored to your trip</span>
-              </span>
+          <button type="button" className="focus-ring" onClick={() => setShowEssentials((v) => !v)} aria-expanded={showEssentials}
+            style={{ width: "100%", minHeight: 64, display: "flex", alignItems: "center", gap: 10, background: C.wash, border: "none", borderRadius: 16, padding: "12px 16px", textAlign: "left", color: C.ink }}>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ display: "block", fontFamily: F.disp, fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em" }}>Everything else</span>
+              <span style={{ display: "block", fontFamily: F.sans, fontSize: 13, color: C.soft, marginTop: 1 }}>Documents, tech, toiletries, underwear</span>
             </span>
-            <span style={{ display: "flex", alignItems: "center", gap: 9, flexShrink: 0 }}>
-              <span style={{ fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.22em", fontSize: 10.5, color: "#8C8880" }}>{essentialsPacked}/{essentialsTotal}</span>
-              <ChevronDown size={18} color="#171512" style={{ transform: showEssentials ? "rotate(180deg)" : "none", transition: "transform 0.18s" }} />
-            </span>
+            <span style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, whiteSpace: "nowrap" }}>{essentialsPacked} of {essentialsTotal}</span>
+            <ChevronDown size={18} style={{ flexShrink: 0, transform: showEssentials ? "rotate(180deg)" : "none", transition: "transform 0.18s" }} />
           </button>
 
-          {showEssentials && (
-            <div style={{ marginTop: 12, background: "#F6F5F3", borderRadius: 0, overflow: "hidden", border: "1px solid #ECEAE6" }}>
-              {nonClothingSuggested.filter(inFilter).length > 0 && (
-                <div>
-                  <div style={{ padding: "11px 16px 6px", background: C.wash, fontFamily: F.sans, fontWeight: 600, fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: C.muted }}>weather &amp; extras</div>
-                  {nonClothingSuggested.filter(inFilter).map((item) => {
-                    const rec = recommendFor(item, conditions, legs, tripDays, occasions);
-                    const needed = rec.qty != null ? rec.qty : 1;
-                    // No closet category for these, so there's nothing owned to
-                    // start from — they begin at zero unless the user says more.
-                    const have = item.haveQty != null ? item.haveQty : 0;
-                    return (
-                      <div key={item.id} className="item-row" style={{ display: "flex", alignItems: "center", gap: 14, padding: "12px 16px", borderTop: `1px solid ${C.line}` }}>
-                        <div
-                          className="checkbox focus-ring"
-                          role="checkbox"
-                          tabIndex={0}
-                          aria-checked={item.packed}
-                          aria-label={`Mark ${item.label} as ${item.packed ? "not packed" : "packed"}`}
-                          onClick={() => toggleSuggested(item.id)}
-                          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") toggleSuggested(item.id); }}
-                          style={{ width: 20, height: 20, borderRadius: "50%", border: `1.5px solid ${item.packed ? C.ink : C.line}`, background: item.packed ? C.ink : "transparent", display: "grid", placeItems: "center", flexShrink: 0, cursor: "pointer" }}
-                        >
-                          {item.packed && <Check size={12} color={C.canvas} />}
-                        </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontFamily: F.sans, fontSize: 15, fontWeight: 500, opacity: item.packed ? 0.55 : 1, textDecoration: item.packed ? "line-through" : "none" }}>
-                            {item.label}
-                            {rec.qty != null && (
-                              <span style={{ color: C.muted, fontWeight: 500 }}> ×{needed}</span>
-                            )}
-                          </div>
-                          {rec.qty != null && (
-                            <div style={{ display: "flex", alignItems: "center", gap: 9, marginTop: 4, flexWrap: "wrap" }}>
-                              <Stepper
-                                value={have}
-                                min={0}
-                                overridden={item.haveQty != null}
-                                onChange={(n) => setHaveQty(item.id, n, 0)}
-                                label={item.label}
-                              />
-                              <span style={{ fontFamily: F.sans, fontSize: 10.5, fontWeight: 600, color: have >= needed ? C.muted : C.accent }}>
-                                {have >= needed ? "packed" : `${Math.max(0, needed - have)} more needed`}
-                              </span>
-                            </div>
-                          )}
-                          <div style={{ fontFamily: F.sans, fontSize: 11.5, color: C.muted, marginTop: 2 }}>{rec.reason}</div>
-                        </div>
-                        {/* Nothing here maps to a closet category, so these go
-                            straight to a tagged Amazon search rather than the
-                            Feed — same link construction as the essentials. */}
-                        <a
-                          className="focus-ring"
-                          href={buyLinkFor({ title: item.search || item.label }).url}
-                          target="_blank"
-                          rel="sponsored noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          style={{ ...CHIP, cursor: "pointer", flexShrink: 0, textDecoration: "none", background: C.ink, color: C.canvas, borderColor: C.ink }}
-                        >
-                          <ShoppingBag size={12} /> Find it
-                        </a>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {ESSENTIAL_GROUP_META.map((group) => {
-                const items = essentialItems.filter((i) => i.group === group.id && inFilter(i));
-                if (items.length === 0) return null;
-                return (
-                  <div key={group.id}>
-                    <div style={{ padding: "11px 16px 6px", background: "#F6F5F3", fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: "#8C8880" }}>{group.label}</div>
-                    {items.map((item) => {
-                      const label = item.adapter ? adapterInfo.label : item.label;
-                      const note = item.adapter ? adapterInfo.note : item.note;
-                      const shopUrl = item.shop ? buyLinkFor({ title: item.adapter ? adapterInfo.search : (item.search || item.label) }).url : null;
-                      return (
-                        <div key={item.id} className="item-row" style={{ display: "flex", alignItems: "center", gap: 14, padding: "12px 16px", borderTop: "1px solid #ECEAE6" }}>
-                          <div className="checkbox focus-ring" role="checkbox" tabIndex={0} aria-checked={item.packed} aria-label={`Mark ${label} as ${item.packed ? "not packed" : "packed"}`} onClick={() => toggleOther(item.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") toggleOther(item.id); }} style={{ width: 20, height: 20, borderRadius: 0, border: "1.5px solid " + (item.packed ? "#171512" : "#ECEAE6"), background: item.packed ? "#171512" : "transparent", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                            {item.packed && <Check size={13} color="#F6F5F3" />}
-                          </div>
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontSize: 15, fontWeight: 500, opacity: item.packed ? 0.55 : 1, textDecoration: item.packed ? "line-through" : "none" }}>{label}</div>
-                            {note && <div style={{ fontSize: 11.5, color: "#8C8880", marginTop: 2 }}>{note}</div>}
-                          </div>
-                          {shopUrl && (
-                            <a
-                              className="focus-ring"
-                              href={shopUrl}
-                              target="_blank"
-                              rel="sponsored noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0, whiteSpace: "nowrap", textDecoration: "none", borderRadius: 0, padding: "7px 12px", fontSize: 11.5, background: "transparent", color: "#171512", border: "1px solid #ECEAE6" }}
-                            >
-                              <ShoppingBag size={12} /> Shop
-                            </a>
-                          )}
-                        </div>
-                      );
+          {showEssentials && (() => {
+            const simple = (item, { label = item.label, note, shop, onToggle }) => (
+              <div key={item.id} className="item-row" style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 0", borderTop: `1px solid ${C.line}` }}>
+                <PackTick on={!!item.packed} label={label} onToggle={onToggle} />
+                <span style={{ flex: 1, minWidth: 0, fontFamily: F.sans }}>
+                  <span style={{ display: "block", fontSize: 15, fontWeight: 500, lineHeight: 1.3, color: item.packed ? C.soft : C.ink, textDecoration: item.packed ? "line-through" : "none" }}>{label}</span>
+                  {note && <span style={{ display: "block", fontSize: 12.5, lineHeight: 1.35, color: C.soft, marginTop: 1 }}>{sentence(note)}</span>}
+                </span>
+                {/* Nothing here maps to a closet category, so these go straight
+                    to a tagged Amazon search rather than the Feed. */}
+                {shop && !item.packed && (
+                  <a className="focus-ring" href={buyLinkFor({ title: shop }).url} target="_blank" rel="sponsored noopener noreferrer" aria-label={`Shop ${label}`} style={ROW_ACTION}>Shop</a>
+                )}
+              </div>
+            );
+            const groupHead = (text) => <h3 style={{ fontFamily: F.sans, fontSize: 13, fontWeight: 600, color: C.soft, margin: "20px 0 4px" }}>{text}</h3>;
+            const weatherItems = nonClothingSuggested.filter(inFilter);
+            return (
+              <div>
+                {weatherItems.length > 0 && (
+                  <div>
+                    {groupHead("For the weather and every day")}
+                    {weatherItems.map((item) => {
+                      const rec = recommendFor(item, conditions, legs, tripDays, occasions);
+                      return simple(item, { label: rec.qty > 1 ? `${item.label} ×${rec.qty}` : item.label, note: rec.reason, shop: item.search || item.label, onToggle: () => toggleSuggested(item.id) });
                     })}
                   </div>
-                );
-              })}
-
-              <div>
-                <div style={{ padding: "11px 16px 6px", background: "#F6F5F3", fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: "#8C8880" }}>Your items</div>
-                {customItems.filter(inFilter).map((item) => (
-                  <div key={item.id} className="item-row" style={{ display: "flex", alignItems: "center", gap: 14, padding: "12px 16px", borderTop: "1px solid #ECEAE6" }}>
-                    <div className="checkbox focus-ring" role="checkbox" tabIndex={0} aria-checked={item.packed} aria-label={`Mark ${item.label} as ${item.packed ? "not packed" : "packed"}`} onClick={() => toggleOther(item.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") toggleOther(item.id); }} style={{ width: 20, height: 20, borderRadius: 0, border: "1.5px solid " + (item.packed ? "#171512" : "#ECEAE6"), background: item.packed ? "#171512" : "transparent", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                      {item.packed && <Check size={13} color="#F6F5F3" />}
+                )}
+                {ESSENTIAL_GROUP_META.map((group) => {
+                  const items = essentialItems.filter((i) => i.group === group.id && inFilter(i));
+                  if (items.length === 0) return null;
+                  return (
+                    <div key={group.id}>
+                      {groupHead(group.label)}
+                      {items.map((item) => simple(item, item.adapter
+                        ? { label: adapterInfo.label, note: adapterInfo.note, shop: item.shop && adapterInfo.search, onToggle: () => toggleOther(item.id) }
+                        : { note: item.note, shop: item.shop && (item.search || item.label), onToggle: () => toggleOther(item.id) }))}
                     </div>
-                    <div style={{ flex: 1, fontSize: 15, fontWeight: 500, opacity: item.packed ? 0.55 : 1, textDecoration: item.packed ? "line-through" : "none" }}>{item.label}</div>
-                  </div>
-                ))}
-                <button className="focus-ring" onClick={() => setShowAdd(true)} style={{ display: "flex", alignItems: "center", gap: 5, width: "100%", background: "none", border: "none", borderTop: "1px solid #ECEAE6", color: "#171512", fontSize: 13, padding: "12px 16px", textAlign: "left" }}>
-                  <Plus size={13} /> add your own item
-                </button>
+                  );
+                })}
+                <div>
+                  {groupHead("Your items")}
+                  {customItems.filter(inFilter).map((item) => simple(item, { onToggle: () => toggleOther(item.id) }))}
+                  <button type="button" className="focus-ring" onClick={() => setShowAdd(true)} style={{ ...ROW_ACTION, gap: 6, marginTop: 6 }}>
+                    <Plus size={14} /> Add your own item
+                  </button>
+                </div>
+                <p style={{ fontFamily: F.sans, fontSize: 12, color: C.soft, lineHeight: 1.5, margin: "16px 0 0" }}>
+                  Shop links open Amazon and may earn us a small commission, at no extra cost to you.
+                </p>
               </div>
-
-              <div style={{ padding: "10px 16px", borderTop: "1px solid #ECEAE6", fontSize: 10.5, color: "#8C8880", lineHeight: 1.5 }}>
-                Shop links open Amazon and may earn us a small commission — at no extra cost to you.
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </section>
+        )}
         </>
         )}
       </div>
@@ -2722,7 +2437,8 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
           rows={clothingSuggested.map((item) => ({ item, need: neededFor(item) }))}
           wardrobe={wardrobe}
           garments={garments}
-          waiting={timeline.some((t) => { const w = segWeather(t); return w === undefined || w === "loading"; })}
+          exact={exact}
+          waiting={forecast.loading}
           failed={timeline.length > 0 && !conditions}
           onAnswer={setOwnedCounts}
           onBack={guided ? () => { setShowOwned(false); setShowItinerary(true); } : null}
@@ -2868,111 +2584,23 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
         </div>
       )}
 
-      {piecesFor && (() => {
-        const row = suggested.find((i) => i.id === piecesFor.id) || piecesFor;
-        const options = closetMatchesFor(row, garments);
-        const chosen = row.pieces || [];
-        const rec = recommendFor(row, conditions, legs, tripDays, occasions);
-        const needed = rec.qty != null ? rec.qty : 1;
-        return (
-          <div style={{ position: "fixed", inset: 0, background: "rgba(33,29,24,0.42)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 20 }} onClick={() => setPiecesFor(null)}>
-            <div onClick={(e) => e.stopPropagation()} style={{ background: C.canvas, borderRadius: 16, padding: "22px 22px 18px", width: 460, maxWidth: "100%", maxHeight: "88vh", overflowY: "auto" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
-                <div>
-                  <div style={{ ...EYEBROW, color: C.muted, marginBottom: 4 }}>packing</div>
-                  <h2 style={{ fontFamily: F.disp, fontWeight: 700, fontSize: 21, letterSpacing: "-0.02em", margin: 0 }}>{row.label}</h2>
-                </div>
-                <button className="focus-ring" onClick={() => setPiecesFor(null)} style={{ background: "none", border: "none", cursor: "pointer", color: C.ink }}><X size={18} /></button>
-              </div>
-              <p style={{ fontFamily: F.sans, fontSize: 13, color: C.muted, margin: "8px 0 16px", lineHeight: 1.5 }}>
-                {chosen.length} of {needed} chosen — tap the pieces you're actually taking.
-              </p>
-
-              <div className="fly-grid" style={{ gap: 10 }}>
-                {options.map((g) => {
-                  const on = chosen.includes(g.id);
-                  return (
-                    <button
-                      key={g.id}
-                      className="focus-ring"
-                      onClick={() => toggleRowPiece(row.id, g.id)}
-                      aria-pressed={on}
-                      style={{ padding: 0, border: `2px solid ${on ? C.accent : C.line}`, borderRadius: 12, overflow: "hidden", background: C.wash, cursor: "pointer", position: "relative", textAlign: "left" }}
-                    >
-                      <span style={{ display: "block", aspectRatio: "4 / 5", background: C.wash }}>
-                        {g.photo
-                          ? <GarmentPhoto photo={g.photo} alt={g.name || row.label} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-                          : <span style={{ display: "block", width: "100%", height: "100%", background: g.colour || C.line }} />}
-                      </span>
-                      {on && (
-                        <span style={{ position: "absolute", top: 7, right: 7, width: 22, height: 22, borderRadius: "50%", background: C.accent, display: "grid", placeItems: "center" }}>
-                          <Check size={13} color={C.canvas} />
-                        </span>
-                      )}
-                      {g.name && (
-                        <span style={{ display: "block", padding: "7px 8px 8px", fontFamily: F.sans, fontSize: 11.5, color: C.ink, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {g.name}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                className="focus-ring"
-                onClick={() => setPiecesFor(null)}
-                style={{ width: "100%", marginTop: 16, background: C.ink, color: C.canvas, border: "none", borderRadius: 12, padding: "13px 0", cursor: "pointer", fontFamily: F.sans, fontSize: 14, fontWeight: 600 }}
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        );
-      })()}
-
-      {shopItem && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(33,29,24,0.42)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 20 }} onClick={() => setShopItem(null)}>
-          <div onClick={(e) => e.stopPropagation()} style={{ background: "#F6F5F3", borderRadius: 0, padding: 24, width: 420, maxWidth: "100%", maxHeight: "88vh", overflowY: "auto" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 4 }}>
-              <div>
-                <div style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", textTransform: "uppercase", color: "#8C8880", marginBottom: 4 }}>shop for</div>
-                <h2 style={{ fontFamily: FONT_DISPLAY, letterSpacing: "-0.02em", lineHeight: 1.1, fontSize: 22, fontWeight: 700, margin: 0 }}>{shopItem.label}</h2>
-              </div>
-              <button className="focus-ring" onClick={() => setShopItem(null)} style={{ background: "none", border: "none" }}><X size={18} /></button>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 7, margin: "16px 0 4px" }}>
-              <Sparkles size={13} color="#9E3B52" />
-              <span style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", textTransform: "uppercase", color: "#9E3B52" }}>
-                {pins.length === 0 ? "popular picks for you" : "matched to your style"}
-              </span>
-            </div>
-            <p style={{ fontSize: 11.5, color: "#8C8880", margin: "4px 0 16px", lineHeight: 1.5 }}>
-              {shopItem && shopItem._gap > 0
-                ? `This trip calls for about ${shopItem._needed} and you own ${shopItem._owned}. Here ${shopItem._gap === 1 ? "is" : "are"} ${shopItem._gap} more${pins.length === 0 ? ", starting with what's trending." : ", ranked to your style."}`
-                : pins.length === 0
-                ? "Trending and best-value picks to start. Like a few pieces in the Feed and these get ranked to your taste."
-                : "Ranked using the colours and price range you've liked."}
-            </p>
-            <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-              {shopMatches.map(({ item, factors }, i) => <MatchCard key={item.id} item={item} factors={factors} index={i} />)}
-              {shopMatches.length === 0 && (
-                <div style={{ fontSize: 13, color: "#8C8880" }}>Nothing matching this yet.</div>
-              )}
-            </div>
-            {/* The escape hatch: our picks are a shortlist, not the shop. */}
-            {onFindIt && (
-              <button
-                className="focus-ring"
-                onClick={() => { const it = shopItem; setShopItem(null); onFindIt(it, { covered: it._gap === 0 }); }}
-                style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 5, width: "100%", marginTop: 18, background: "none", border: `1px solid ${C.line}`, borderRadius: 12, padding: "12px 0", cursor: "pointer", fontFamily: F.sans, fontSize: 13.5, fontWeight: 600, color: C.ink }}
-              >
-                Browse more in the Feed <ChevronRight size={14} />
-              </button>
-            )}
-            <p style={{ fontSize: 10.5, color: "#8C8880", margin: "16px 0 0", lineHeight: 1.5 }}>{AFFILIATE_DISCLOSURE}</p>
-          </div>
-        </div>
+      {openItem && (
+        <ItemSheet
+          key={openItem.id}
+          item={openItem}
+          rec={recommendFor(openItem, conditions, legs, tripDays, occasions)}
+          own={owned.get(openItem.id)}
+          options={closetMatchesFor(openItem, garments)}
+          matches={shopMatches}
+          shopping={openRow.shopping}
+          onShop={() => openShopping(openItem)}
+          onAnswer={setOwnedCounts}
+          onTripCount={(n) => setHaveQty(openItem.id, n)}
+          onPiece={(id) => toggleRowPiece(openItem.id, id)}
+          onLeaveOut={() => { setLeftOut([openItem.id], true); setOpenRow(null); }}
+          onBrowse={onFindIt && (() => { const covered = owned.get(openItem.id).missing === 0; setOpenRow(null); onFindIt(openItem, { covered }); })}
+          onClose={() => setOpenRow(null)}
+        />
       )}
     </div>
   );

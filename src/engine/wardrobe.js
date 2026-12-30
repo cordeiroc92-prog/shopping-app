@@ -122,8 +122,8 @@ export function ownedQuestions(rows, wardrobe, garments = [], exact = {}) {
     const type = archetypeFor(item);
     if (!type) continue;
     const q = byType.get(type.id);
-    if (q) { q.need += need; q.also.push(item.label); }
-    else byType.set(type.id, { type, item, label: item.label, need, also: [] });
+    if (q) { q.need += need; q.also.push(item.label); q.rows.push({ item, need }); }
+    else byType.set(type.id, { type, item, label: item.label, need, also: [], rows: [{ item, need }] });
   }
   return [...byType.values()].map((q) => {
     const pieces = closetMatchesFor(q.item, garments);
@@ -134,8 +134,33 @@ export function ownedQuestions(rows, wardrobe, garments = [], exact = {}) {
       : Math.max(have, pieces.length) >= q.need ? "yes"
       : exact[q.type.id] === have ? "short"
       : have > 0 ? "more" : "ask";
-    return { ...q, have, fromPhotos, status };
+    return { ...q, have, fromPhotos, status, related: pieces.length };
   });
+}
+
+/* What FLY can honestly say about each packing row:
+
+   have     how many of the ones needed are known to be there
+   missing  how many to find. Only above 0 when someone told us so.
+   unsure   not enough is known, so ask. Never call these missing: skipping a
+            question isn't the same as owning none, and a few photographed
+            pieces don't prove the closet stops there.
+
+   Rows that share a closet type share its pieces, first row first. `haveQty` is
+   an answer given for this trip alone, and it wins. */
+export function ownershipByRow(rows, wardrobe, garments = [], exact = {}) {
+  const out = new Map();
+  for (const q of ownedQuestions(rows, wardrobe, garments, exact)) {
+    let left = q.status === "photos" ? q.fromPhotos : Math.max(q.have, q.related);
+    for (const { item, need } of q.rows) {
+      const told = item.haveQty != null;
+      const have = Math.min(need, told ? item.haveQty : left);
+      const known = told || have >= need || q.status === "short";
+      left = Math.max(0, left - have);
+      out.set(item.id, { need, have, missing: known ? need - have : 0, unsure: !known, question: q });
+    }
+  }
+  return out;
 }
 
 const plainWords = (text) => text.toLowerCase().split(/[\s/]+/).flatMap((w) => [w.replace(/[^a-z0-9]/g, ""), ...w.split("-")]).filter(Boolean);

@@ -95,13 +95,22 @@ export const STARTER_SUGGESTED = [
   { id: "s7", label: "Warm coat", reason: "cold days and nights", packed: false, category: "outerwear", kind: "coat", climate: "cool", coolMax: 6 },
   { id: "s8", label: "Evening layer", reason: "cooler evenings", packed: false, category: "knitwear", kind: "cardigan", climate: "cool", coolMax: 17, perDays: 5, qtyMin: 1, qtyMax: 2, why: "cool" },
   { id: "s9", label: "Light scarf", reason: "cooler mornings", packed: false, category: "accessories", kind: "scarf", climate: "cool", coolMax: 12, why: "cool" },
+  // Cold-weather basics. `fewerIfWarm`: when the days are warm these are only
+  // for cool evenings, so the smallest number is enough.
+  { id: "s28", label: "Long-sleeve tops", reason: "layers for the cold", packed: false, category: "tops", kind: "long-sleeve", climate: "any", coolMax: 14, perDays: 2, qtyMin: 1, qtyMax: 5, fewerIfWarm: true },
+  { id: "s26", label: "Jeans", reason: "for cooler days", packed: false, category: "bottoms", kind: "jeans", climate: "any", coolMax: 14, perDays: 5, qtyMin: 1, qtyMax: 2, fewerIfWarm: true },
+  { id: "s27", label: "Warm pants", reason: "for the coldest days", packed: false, category: "bottoms", kind: "casual-pants", climate: "any", coolMax: 8, perDays: 5, qtyMin: 1, qtyMax: 2, fewerIfWarm: true },
+  { id: "s29", label: "Warm boots", reason: "cold or wet streets", packed: false, category: "shoes", kind: "ankle-boots", climate: "cool", coolMax: 3 },
+  { id: "s30", label: "Gloves", reason: "near freezing", packed: false, category: "accessories", kind: "gloves", climate: "cool", coolMax: 3, why: "cool" },
+  { id: "s31", label: "Warm hat", reason: "near freezing", packed: false, category: "accessories", kind: "beanie", climate: "cool", coolMax: 3, why: "cool" },
+  { id: "s32", label: "Thermal base layers", search: "womens thermal base layer set", reason: "below freezing", packed: false, category: null, coolMax: -3, perDays: 4, qtyMin: 1, qtyMax: 2, why: "cool" },
   // Rain
   { id: "s10", label: "Light rain jacket", reason: "in case of rain", packed: false, category: "outerwear", kind: "rain-jacket", climate: "rain", rain: true, why: "rain" },
   { id: "s11", label: "Compact umbrella", search: "compact travel umbrella windproof", reason: "in case of rain", packed: false, category: null, rain: true, why: "rain" },
   // Sun / UV
   { id: "s12", label: "Sunglasses", reason: "glare and UV protection", packed: false, category: "accessories", kind: "sunglasses", climate: "warm", sun: true },
   { id: "s13", label: "Sun hat", reason: "shade for your face in the heat", packed: false, category: "accessories", kind: "sun-hat", climate: "warm", sun: true, warmMin: 20 },
-  { id: "s14", label: "Sunscreen SPF 50", search: "sunscreen spf 50 travel size", reason: "strong UV — reapply near water", packed: false, category: null, sun: true, warmMin: 18 },
+  { id: "s14", label: "Sunscreen SPF 50", search: "sunscreen spf 50 travel size", reason: "strong UV, reapply near water", packed: false, category: null, sun: true, warmMin: 18 },
   // Coastal / beach
   { id: "s15", label: "Swimwear", reason: "for beach and pool days", packed: false, category: "swimwear", kind: "bikini", climate: "water", coastal: true, warmMin: 20, perDays: 3, qtyMin: 2, qtyMax: 4, why: "coastal" },
   { id: "s25", label: "Beach cover-up", reason: "beach-to-bar throw-on", packed: false, category: "swimwear", kind: "coverup", climate: "water", coastal: true, warmMin: 22, perDays: 5, qtyMin: 1, qtyMax: 2, why: "coastal" },
@@ -208,6 +217,7 @@ export const WARDROBE_ARCHETYPES = [
   { id: "w-tank", label: "Tank tops / camis", kind: "tank", category: "tops", climate: "warm" },
   { id: "w-blouse", label: "Blouses", kind: "blouse", category: "tops", climate: "warm" },
   { id: "w-crochet-top", label: "Crochet top", kind: "crochet-top", category: "tops", climate: "warm" },
+  { id: "w-long-sleeve", label: "Long-sleeve tops", kind: "long-sleeve", category: "tops", climate: "any" },
   { id: "w-sweater", label: "Knit sweater", kind: "sweater", category: "knitwear", climate: "cool" },
   { id: "w-cardigan", label: "Cardigan", kind: "cardigan", category: "knitwear", climate: "cool" },
   // Dresses & one-piece outfits
@@ -228,6 +238,7 @@ export const WARDROBE_ARCHETYPES = [
   { id: "w-wide-leg-pants", label: "Wide-leg trousers", kind: "wide-leg-pants", category: "bottoms", climate: "warm" },
   { id: "w-shorts", label: "Shorts", kind: "shorts", category: "bottoms", climate: "warm" },
   { id: "w-jeans", label: "Jeans", kind: "jeans", category: "bottoms", climate: "any" },
+  { id: "w-casual-pants", label: "Casual pants", kind: "casual-pants", category: "bottoms", climate: "any" },
   { id: "w-skirt", label: "Skirt", kind: "skirt", category: "bottoms", climate: "warm" },
   // Outerwear / layers
   { id: "w-blazer", label: "Blazer", kind: "blazer", category: "outerwear", climate: "any" },
@@ -239,6 +250,7 @@ export const WARDROBE_ARCHETYPES = [
   { id: "w-espadrilles", label: "Espadrilles / wedges", kind: "espadrilles", category: "shoes", climate: "warm" },
   { id: "w-heeled-sandals", label: "Heeled sandals", kind: "heeled-sandals", category: "shoes", climate: "any" },
   { id: "w-sneakers", label: "Sneakers", kind: "sneakers", category: "shoes", climate: "any" },
+  { id: "w-ankle-boots", label: "Ankle boots", kind: "ankle-boots", category: "shoes", climate: "any" },
   // Bags
   { id: "w-straw-tote", label: "Straw tote", kind: "straw-tote", category: "bags", climate: "warm" },
   { id: "w-crossbody", label: "Crossbody bag", kind: "crossbody", category: "bags", climate: "any" },
@@ -247,6 +259,8 @@ export const WARDROBE_ARCHETYPES = [
   { id: "w-sunglasses", label: "Sunglasses", kind: "sunglasses", category: "accessories", climate: "warm" },
   { id: "w-sun-hat", label: "Sun hat", kind: "sun-hat", category: "accessories", climate: "warm" },
   { id: "w-scarf", label: "Scarf", kind: "scarf", category: "accessories", climate: "any" },
+  { id: "w-gloves", label: "Gloves", kind: "gloves", category: "accessories", climate: "cool" },
+  { id: "w-beanie", label: "Beanie", kind: "beanie", category: "accessories", climate: "cool" },
   { id: "w-earrings", label: "Statement earrings", kind: "earrings", category: "accessories", climate: "any" },
 ];
 
@@ -267,7 +281,6 @@ const EXTRA_TYPES = [
   { label: "Crop top", kind: "crop-top", category: "tops", climate: "warm", fills: "tank", words: "cropped" },
   { label: "Button-up shirt", kind: "button-up", category: "tops", climate: "any", fills: "blouse", words: "button-down oxford linen" },
   { label: "Polo shirt", kind: "polo", category: "tops", climate: "any", fills: "tank", words: "" },
-  { label: "Long-sleeve top", kind: "long-sleeve", category: "tops", climate: "any", words: "shirt longsleeve tee base layer thermal" },
   { label: "Bodysuit", kind: "bodysuit", category: "tops", climate: "any", fills: "tank", words: "" },
   { label: "Workout top", kind: "workout-top", category: "tops", climate: "any", words: "gym sports activewear athletic running yoga" },
   { label: "Sports bra", kind: "sports-bra", category: "tops", climate: "any", words: "gym activewear athletic bralette workout yoga" },
@@ -277,14 +290,13 @@ const EXTRA_TYPES = [
 
   { label: "Smart trousers", kind: "trousers", category: "bottoms", climate: "any", fills: "wide-leg-pants", words: "dress pants slacks suit work tailored" },
   { label: "Linen pants", kind: "linen-pants", category: "bottoms", climate: "warm", fills: "wide-leg-pants", words: "trousers" },
-  { label: "Chinos / khakis", kind: "chinos", category: "bottoms", climate: "any", fills: "wide-leg-pants", words: "pants trousers" },
-  { label: "Casual pants", kind: "casual-pants", category: "bottoms", climate: "any", words: "trousers pull-on" },
-  { label: "Cargo pants", kind: "cargo-pants", category: "bottoms", climate: "any", words: "trousers utility" },
+  { label: "Chinos / khakis", kind: "chinos", category: "bottoms", climate: "any", fills: "casual-pants", words: "pants trousers" },
+  { label: "Cargo pants", kind: "cargo-pants", category: "bottoms", climate: "any", fills: "casual-pants", words: "trousers utility" },
   { label: "Cropped pants / capris", kind: "capris", category: "bottoms", climate: "warm", words: "trousers culottes" },
-  { label: "Leggings", kind: "leggings", category: "bottoms", climate: "any", words: "pants tights yoga gym workout activewear" },
-  { label: "Joggers / sweatpants", kind: "joggers", category: "bottoms", climate: "any", words: "pants track lounge sweats" },
-  { label: "Hiking pants", kind: "hiking-pants", category: "bottoms", climate: "any", words: "trousers outdoor trekking" },
-  { label: "Leather pants", kind: "leather-pants", category: "bottoms", climate: "any", words: "trousers faux" },
+  { label: "Leggings", kind: "leggings", category: "bottoms", climate: "any", fills: "casual-pants", words: "pants tights yoga gym workout activewear" },
+  { label: "Joggers / sweatpants", kind: "joggers", category: "bottoms", climate: "any", fills: "casual-pants", words: "pants track lounge sweats" },
+  { label: "Hiking pants", kind: "hiking-pants", category: "bottoms", climate: "any", fills: "casual-pants", words: "trousers outdoor trekking" },
+  { label: "Leather pants", kind: "leather-pants", category: "bottoms", climate: "any", fills: "casual-pants", words: "trousers faux" },
   { label: "Bike shorts", kind: "bike-shorts", category: "bottoms", climate: "any", words: "gym workout activewear cycling" },
   { label: "Overalls", kind: "overalls", category: "bottoms", climate: "any", words: "dungarees denim pants" },
 
@@ -310,10 +322,9 @@ const EXTRA_TYPES = [
   { label: "Ballet flats", kind: "flats", category: "shoes", climate: "any", words: "ballerina mary janes" },
   { label: "Loafers", kind: "loafers", category: "shoes", climate: "any", words: "oxfords flats moccasins" },
   { label: "Mules / clogs", kind: "mules", category: "shoes", climate: "any", words: "slip-on" },
-  { label: "Ankle boots", kind: "ankle-boots", category: "shoes", climate: "any", words: "booties chelsea" },
-  { label: "Tall boots", kind: "tall-boots", category: "shoes", climate: "cool", words: "knee high" },
+  { label: "Tall boots", kind: "tall-boots", category: "shoes", climate: "cool", fills: "ankle-boots", words: "knee high" },
   { label: "Hiking boots", kind: "hiking-boots", category: "shoes", climate: "any", fills: "sneakers", words: "walking trail" },
-  { label: "Winter / snow boots", kind: "snow-boots", category: "shoes", climate: "cool", words: "" },
+  { label: "Winter / snow boots", kind: "snow-boots", category: "shoes", climate: "cool", fills: "ankle-boots", words: "" },
   { label: "Rain boots", kind: "rain-boots", category: "shoes", climate: "rain", words: "wellies wellington rubber" },
 
   { label: "Backpack", kind: "backpack", category: "bags", climate: "any", fills: "crossbody", words: "rucksack day bag" },
@@ -323,8 +334,6 @@ const EXTRA_TYPES = [
   { label: "Weekender / duffel", kind: "weekender", category: "bags", climate: "any", words: "overnight carry-on travel" },
 
   { label: "Baseball cap", kind: "cap", category: "accessories", climate: "any", fills: "sun-hat", words: "hat" },
-  { label: "Beanie", kind: "beanie", category: "accessories", climate: "cool", words: "hat toque winter" },
-  { label: "Gloves", kind: "gloves", category: "accessories", climate: "cool", words: "mittens winter" },
   { label: "Belt", kind: "belt", category: "accessories", climate: "any", words: "" },
   { label: "Necklace", kind: "necklace", category: "accessories", climate: "any", words: "jewelry jewellery pendant chain" },
   { label: "Bracelet", kind: "bracelet", category: "accessories", climate: "any", words: "jewelry jewellery bangle" },
@@ -347,6 +356,8 @@ const ARCHETYPE_EXTRAS = {
   "rain-jacket": { words: "raincoat waterproof windbreaker" }, sandals: { words: "strappy" }, espadrilles: { fills: "sandals", words: "heels" },
   "heeled-sandals": { words: "heels" }, sneakers: { words: "trainers running walking" }, "straw-tote": { fills: "crossbody", words: "beach basket" },
   crossbody: { words: "purse handbag day" }, clutch: { words: "purse" }, sunglasses: { words: "shades" }, "sun-hat": { words: "bucket straw" },
+  "long-sleeve": { words: "shirt longsleeve base layer thermal" }, "casual-pants": { words: "trousers pull-on" },
+  "ankle-boots": { words: "booties chelsea" }, gloves: { words: "mittens winter" }, beanie: { words: "hat toque winter" },
   scarf: { words: "shawl wrap pashmina" }, earrings: { words: "jewelry jewellery hoops" },
 };
 
