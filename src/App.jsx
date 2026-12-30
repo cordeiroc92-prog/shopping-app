@@ -6,10 +6,10 @@ import { fetchTrips, upsertTrip, deleteTrip, adoptLocalTrips } from "./lib/trips
 import { fetchLiked, addLiked, removeLiked, adoptLocalLiked, fetchTaste, pushTaste } from "./lib/taste.js";
 import { newGarmentId, fetchGarments, addGarments, updateGarment, deleteGarment, adoptLocalGarments } from "./lib/garments.js";
 import { CATALOG, CLOSET_COLORS } from "./data/catalog.js";
-import { OCCASIONS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, GARMENT_TYPES, OTHER_TYPES } from "./data/packing-rows.js";
+import { OCCASIONS, PLAN_GROUPS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, GARMENT_TYPES, OTHER_TYPES } from "./data/packing-rows.js";
 import { QUICK_PLACES } from "./data/places.js";
 import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
-import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor, mergeRows, tripForecast, conditionsFrom } from "./engine/packing.js";
+import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor, mergeRows, tripForecast, typicalByCity, conditionsFrom, planAdds } from "./engine/packing.js";
 import { productRefFrom, pieceColor, closetMatchesFor, archetypeFor, ownedQuestions, ownershipByRow, searchTypes, garmentFromLink } from "./engine/wardrobe.js";
 import { matchPlaces, mergePlaces } from "./engine/places.js";
 import { scoreAgainstBoard, shopMatchesFor } from "./engine/scoring.js";
@@ -221,8 +221,11 @@ const KIND_ICON_ART = {
 
 // The tinted icon frame used as the last resort before a flat swatch. Falls back
 // to the swatch gradient when we have no icon for the kind (or no kind at all).
+// Types close enough in outline to borrow another's drawing.
+const ICON_LIKE = { "workout-top": "tank", "sports-bra": "crochet-top", leggings: "casual-pants", "hiking-pants": "casual-pants", "bike-shorts": "shorts", "hiking-boots": "ankle-boots", flats: "espadrilles", "rash-guard": "long-sleeve" };
+
 function KindIcon({ kind, color = "#8C8880", height, radius = 0 }) {
-  const art = KIND_ICON_ART[kind];
+  const art = KIND_ICON_ART[kind] || KIND_ICON_ART[ICON_LIKE[kind]];
   if (!art) {
     return <div style={{ height, borderRadius: radius, background: `linear-gradient(160deg, ${color}, ${color}CC)` }} />;
   }
@@ -626,41 +629,37 @@ function TripStart({ onPick }) {
 
 /* ---------------------------------------------------
    TRIP CONTEXT PICKER
-   A tile grid rather than a checkbox list: these are things you either are or
-   aren't doing, they read at a glance, and the same control is used when
-   creating a trip and when editing it afterwards — so it can't drift between
-   the two places.
+   Short names in small groups, so eighteen plans still read at a glance, and a
+   line saying what the chosen ones add. The same control is used when creating
+   a trip and when editing it afterwards, so it can't drift between the two.
 --------------------------------------------------- */
-function ContextPicker({ value = [], onChange, columns = 2 }) {
+function ContextPicker({ value = [], onChange }) {
   const toggle = (id) =>
     onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  const adds = planAdds(value, value.length > 2 ? 2 : 3);
   return (
-    <div style={{ display: "grid", gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: 10 }}>
-      {OCCASIONS.map((o) => {
-        const on = value.includes(o.id);
-        return (
-          <button
-            key={o.id}
-            className="focus-ring"
-            onClick={() => toggle(o.id)}
-            aria-pressed={on}
-            style={{
-              textAlign: "left", cursor: "pointer", borderRadius: 12, padding: "13px 14px",
-              // Selected tiles carry a tinted wash and an accent border. The
-              // accent is the app's "this is the gap" colour, and it's doing
-              // the same job here: this is the thing you told us about.
-              background: on ? "#F9F2F4" : C.canvas,
-              border: `1px solid ${on ? C.accent : C.line}`,
-              color: on ? C.accent : C.ink,
-            }}
-          >
-            <span style={{ display: "block", fontFamily: F.sans, fontSize: 14, fontWeight: 600 }}>{o.label}</span>
-            <span style={{ display: "block", fontFamily: F.sans, fontSize: 12, lineHeight: 1.35, marginTop: 3, color: on ? C.accent : C.muted, opacity: on ? 0.85 : 1 }}>
-              {o.note}
-            </span>
-          </button>
-        );
-      })}
+    <div>
+      {PLAN_GROUPS.map((group) => (
+        <div key={group} role="group" aria-label={group} style={{ marginBottom: 14 }}>
+          <div style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, marginBottom: 7 }}>{group}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {OCCASIONS.filter((o) => o.group === group).map((o) => {
+              const on = value.includes(o.id);
+              return (
+                <button key={o.id} type="button" className="focus-ring" onClick={() => toggle(o.id)} aria-pressed={on}
+                  style={{ minHeight: 44, padding: "0 14px", borderRadius: 12, border: `1px solid ${on ? C.ink : C.line}`, background: on ? C.ink : C.canvas, color: on ? C.canvas : C.ink, fontFamily: F.sans, fontSize: 14, fontWeight: 600 }}>
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      <p aria-live="polite" style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.soft, margin: "2px 0 0" }}>
+        {adds.length > 0
+          ? `Your list will include ${adds.slice(0, 6).join(", ")}${adds.length > 6 ? " and more" : ""}.`
+          : "Pick any that apply, or skip this. You can change it later."}
+      </p>
     </div>
   );
 }
@@ -895,7 +894,7 @@ const OWNED_GROUPS = [
   { label: "Beach and sun", has: (t) => t.category === "swimwear" || ["sunglasses", "sun-hat"].includes(t.kind) },
   { label: "Shoes, bags and extras", has: () => true },
 ];
-const PAIR_KINDS = ["sandals", "heeled-sandals", "sneakers", "ankle-boots", "gloves", "sunglasses", "earrings"];
+const PAIR_KINDS = ["sandals", "heeled-sandals", "sneakers", "ankle-boots", "hiking-boots", "flats", "gloves", "sunglasses", "earrings"];
 
 // "Yes, I have enough", whatever the number turns out to be.
 const haveAll = (q) => ({ type: q.type, qty: Math.max(q.have, q.need), short: false });
@@ -1086,7 +1085,9 @@ function ClosetSetup({ wardrobe, onSave, onClose }) {
   };
 
   const save = () => {
-    onSave(WARDROBE_ARCHETYPES.filter((a) => counts[a.id] > 0).map((a) => ({ ...a, qty: counts[a.id] })));
+    // Types that aren't in this deck were answered while packing. Keep them.
+    const others = wardrobe.filter((w) => !WARDROBE_ARCHETYPES.some((a) => a.id === w.id));
+    onSave([...WARDROBE_ARCHETYPES.filter((a) => counts[a.id] > 0).map((a) => ({ ...a, qty: counts[a.id] })), ...others]);
     onClose();
   };
 
@@ -1382,12 +1383,17 @@ function mergeEssentials(savedRows, canonical) {
 }
 
 // The trip's weather, one bar a day from its low to its high. Tap a day for the
-// details. Far-off trips show last year's weather, and say so.
+// details. Trips too far off for a forecast get a summary in words.
 const RAIN_BLUE = "#4C7FA8";
 const dayTone = (hi) => (hi >= 24 ? "#E3B47A" : hi >= 14 ? "#D9CDB4" : "#A9BCC6");
 function WeatherStrip({ forecast, past, onRetry, onAddCity }) {
   const [picked, setPicked] = useState(null);
-  const { days, typical, loading, failed, unplaced } = forecast;
+  const { loading, failed, unplaced } = forecast;
+  // Only a real forecast is worth a day-by-day picture. Last year's days are
+  // summed up in words instead.
+  const days = forecast.days.filter((d) => !d.typical);
+  const usual = typicalByCity(forecast.days);
+  const any = forecast.days.length > 0;
   const note = { fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.soft, margin: "10px 0 0" };
   const link = { background: "none", border: "none", padding: "8px 0", fontFamily: F.sans, fontSize: 13, fontWeight: 600, color: C.ink, textDecoration: "underline" };
   const his = days.map((d) => d.hi), los = days.map((d) => d.lo);
@@ -1401,7 +1407,7 @@ function WeatherStrip({ forecast, past, onRetry, onAddCity }) {
         <>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 10 }}>
             <span style={{ fontFamily: F.disp, fontSize: 18, fontWeight: 700 }}>{Math.min(...los)}° to {Math.max(...his)}°C</span>
-            <span style={{ fontFamily: F.sans, fontSize: 13, color: C.soft }}>{typical ? "Typical weather" : past ? "The weather you had" : "Forecast"}</span>
+            <span style={{ fontFamily: F.sans, fontSize: 13, color: C.soft }}>{past ? "The weather you had" : "Forecast"}</span>
           </div>
           <div style={{ overflowX: "auto", padding: 3, margin: -3 }}>
             <div role="group" aria-label="Day by day" style={{ display: "flex", gap: 3, height: 76 }}>
@@ -1409,7 +1415,7 @@ function WeatherStrip({ forecast, past, onRetry, onAddCity }) {
                 <button key={`${d.city}-${d.date}`} type="button" className="focus-ring" aria-pressed={picked === i} onClick={() => setPicked(picked === i ? null : i)}
                   aria-label={`${prettyDate(d.date)}, ${d.city}: high ${d.hi}, low ${d.lo}${d.icon === "rain" ? ", rain" : ""}`}
                   style={{ flex: "1 0 16px", position: "relative", border: "none", padding: 0, background: "none", borderRadius: 6, boxShadow: picked === i ? `0 0 0 2px ${C.ink}` : "none" }}>
-                  <span style={{ position: "absolute", left: 1, right: 1, borderRadius: 5, background: dayTone(d.hi), opacity: typical ? 0.6 : 1, top: `${((top - d.hi) / span) * 88}%`, bottom: `${12 + ((d.lo - (top - span)) / span) * 88}%` }} />
+                  <span style={{ position: "absolute", left: 1, right: 1, borderRadius: 5, background: dayTone(d.hi), top: `${((top - d.hi) / span) * 88}%`, bottom: `${12 + ((d.lo - (top - span)) / span) * 88}%` }} />
                   {d.icon === "rain" && <span style={{ position: "absolute", bottom: 1, left: "18%", right: "18%", height: 4, borderRadius: 2, background: RAIN_BLUE }} />}
                 </button>
               ))}
@@ -1420,26 +1426,39 @@ function WeatherStrip({ forecast, past, onRetry, onAddCity }) {
           </div>
           <p aria-live="polite" style={{ ...note, margin: "8px 0 0" }}>
             {day ? (
-              <><b style={{ color: C.ink }}>{prettyDate(day.date)}{cities > 1 ? `, ${day.city}` : ""}:</b> high {day.hi}°, low {day.lo}°{day.icon === "rain" ? (typical ? ", rained last year" : past ? ", rain" : ", rain likely") : ""}</>
+              <><b style={{ color: C.ink }}>{prettyDate(day.date)}{cities > 1 ? `, ${day.city}` : ""}:</b> high {day.hi}°, low {day.lo}°{day.icon === "rain" ? (past ? ", rain" : ", rain likely") : ""}</>
             ) : (
               <>
                 {wet > 0 && <span aria-hidden="true" style={{ display: "inline-block", width: 14, height: 4, borderRadius: 2, background: RAIN_BLUE, marginRight: 6, verticalAlign: "middle" }} />}
-                {typical
-                  ? `Based on last year's weather${wet > 0 ? `, with about ${plural(wet, "rainy day")}` : ""}.${past ? "" : " The real forecast appears closer to your trip."}`
-                  : `${wet > 0 ? `Rain ${past ? "" : "likely "}on ${plural(wet, "day")}` : past ? "No rain" : "No rain expected"}. Tap a day for details.`}
+                {`${wet > 0 ? `Rain ${past ? "" : "likely "}on ${plural(wet, "day")}` : past ? "No rain" : "No rain expected"}. Tap a day for details.`}
               </>
             )}
           </p>
         </>
       )}
-      {loading && <p role="status" style={{ ...note, marginTop: days.length ? 8 : 0 }}>Checking the forecast…</p>}
+      {usual.length > 0 && (
+        <div style={{ marginTop: days.length ? 16 : 0, fontFamily: F.sans }}>
+          <div style={{ fontSize: 13, color: C.soft }}>What to expect</div>
+          {usual.map((u) => (
+            <div key={u.city} style={{ marginTop: 8 }}>
+              <div style={{ fontFamily: F.disp, fontSize: 18, fontWeight: 700, lineHeight: 1.25 }}>{usual.length > 1 || days.length > 0 ? `${u.city}: ${u.feel}` : sentence(u.feel)}</div>
+              <div style={{ fontSize: 14, lineHeight: 1.5, color: C.ink, marginTop: 2 }}>
+                Around {u.hi}° by day and {u.lo}° at night. {u.rainDays > 0 ? `Rain on about ${u.rainDays} of ${plural(u.days, "day")}.` : "Little or no rain."}
+              </div>
+              {u.min <= u.lo - 3 && <div style={{ fontSize: 13, lineHeight: 1.5, color: C.soft }}>Coldest nights near {u.min}°.</div>}
+            </div>
+          ))}
+          <p style={{ ...note, margin: "8px 0 0" }}>Based on last year.{past ? "" : " Your daily forecast appears closer to the trip."}</p>
+        </div>
+      )}
+      {loading && <p role="status" style={{ ...note, marginTop: any ? 8 : 0 }}>Checking the forecast…</p>}
       {failed.length > 0 && (
-        <p role="status" style={{ ...note, marginTop: days.length ? 8 : 0 }}>
+        <p role="status" style={{ ...note, marginTop: any ? 8 : 0 }}>
           Couldn't load the weather for {failed.join(", ")}. <button type="button" className="focus-ring" onClick={onRetry} style={link}>Try again</button>
         </p>
       )}
       {unplaced.length > 0 && (
-        <p style={{ ...note, marginTop: days.length ? 8 : 0 }}>
+        <p style={{ ...note, marginTop: any ? 8 : 0 }}>
           Add a city in {unplaced.join(", ")} to see the weather. <button type="button" className="focus-ring" onClick={onAddCity} style={link}>Add a city</button>
         </p>
       )}
@@ -1946,7 +1965,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   };
 
   const nonClothingSuggested = visibleSuggested.filter((it) => !it.category);
-  const visibleOther = other.filter((it) => (it.group ? essentialShows(it, conditions, coastalDays, tripDays) : true));
+  const visibleOther = other.filter((it) => (it.group ? essentialShows(it, conditions, coastalDays, tripDays, occasions) : true));
   const essentialItems = visibleOther.filter((i) => i.group);
   const customItems = visibleOther.filter((i) => !i.group);
   const essentialsPacked = [...visibleOther, ...nonClothingSuggested].filter(isPacked).length;
@@ -2006,6 +2025,8 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     [countries]
   );
 
+  const planNames = OCCASIONS.filter((o) => occasions.includes(o.id)).map((o) => o.label);
+  const plansLabel = planNames.slice(0, 2).join(", ") + (planNames.length > 2 ? ` and ${planNames.length - 2} more` : "");
   const openItem = openRow && clothingSuggested.find((i) => i.id === openRow.id);
   // Only the thing itself. The matcher widens to the whole category when a kind
   // isn't stocked, which would answer "gloves" with sunglasses.
@@ -2094,7 +2115,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
                 {prettyDate(startDate)} to {prettyDate(endDate)}
               </button>
               <button type="button" className="focus-ring" onClick={() => setShowContext(true)} aria-label="Change what you're doing there" style={{ ...ROW_ACTION, background: C.wash, whiteSpace: "normal", textAlign: "left" }}>
-                {OCCASIONS.filter((o) => occasions.includes(o.id)).map((o) => o.label).join(", ") || "Add plans"}
+                {plansLabel || "Add plans"}
               </button>
             </div>
             <WeatherStrip key={`${startDate}:${endDate}`} forecast={forecast} past={tripEnded} onRetry={retryWeather} onAddCity={() => setShowItinerary(true)} />
@@ -2105,10 +2126,10 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
         <div style={{ position: "fixed", inset: 0, background: "rgba(33,29,24,0.42)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 20 }} onClick={() => setShowContext(false)}>
           <div onClick={(e) => e.stopPropagation()} style={{ background: C.canvas, borderRadius: 16, padding: "22px 22px 18px", width: 420, maxWidth: "100%", maxHeight: "88vh", overflowY: "auto" }}>
             <div style={{ fontFamily: F.disp, fontWeight: 700, fontSize: 21, letterSpacing: "-0.02em", marginBottom: 4 }}>
-              What are you doing there?
+              What will you be doing?
             </div>
             <p style={{ fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.5, color: C.muted, margin: "0 0 16px" }}>
-              The forecast tells FLY what the weather needs. This tells it what your plans need — pick anything that applies.
+              The forecast covers the weather. Your plans cover the rest.
             </p>
             <ContextPicker value={occasions} onChange={setOccasions} />
 
@@ -2344,7 +2365,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
             style={{ width: "100%", minHeight: 64, display: "flex", alignItems: "center", gap: 10, background: C.wash, border: "none", borderRadius: 16, padding: "12px 16px", textAlign: "left", color: C.ink }}>
             <span style={{ flex: 1, minWidth: 0 }}>
               <span style={{ display: "block", fontFamily: F.disp, fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em" }}>Everything else</span>
-              <span style={{ display: "block", fontFamily: F.sans, fontSize: 13, color: C.soft, marginTop: 1 }}>Documents, tech, toiletries, underwear</span>
+              <span style={{ display: "block", fontFamily: F.sans, fontSize: 13, color: C.soft, marginTop: 1 }}>{nonClothingSuggested.some((i) => i.occasions) ? "Items for your plans, documents, tech, toiletries" : "Documents, tech, toiletries, underwear"}</span>
             </span>
             <span style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, whiteSpace: "nowrap" }}>{essentialsPacked} of {essentialsTotal}</span>
             <ChevronDown size={18} style={{ flexShrink: 0, transform: showEssentials ? "rotate(180deg)" : "none", transition: "transform 0.18s" }} />
@@ -2366,18 +2387,19 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
               </div>
             );
             const groupHead = (text) => <h3 style={{ fontFamily: F.sans, fontSize: 13, fontWeight: 600, color: C.soft, margin: "20px 0 4px" }}>{text}</h3>;
-            const weatherItems = nonClothingSuggested.filter(inFilter);
+            const shown = nonClothingSuggested.filter(inFilter);
+            const forPlans = (i) => !!i.occasions;
             return (
               <div>
-                {weatherItems.length > 0 && (
-                  <div>
-                    {groupHead("For the weather and every day")}
-                    {weatherItems.map((item) => {
+                {[["For your plans", shown.filter(forPlans)], ["For the weather and every day", shown.filter((i) => !forPlans(i))]].map(([title, items]) => items.length > 0 && (
+                  <div key={title}>
+                    {groupHead(title)}
+                    {items.map((item) => {
                       const rec = recommendFor(item, conditions, legs, tripDays, occasions);
                       return simple(item, { label: rec.qty > 1 ? `${item.label} ×${rec.qty}` : item.label, note: rec.reason, shop: item.search || item.label, onToggle: () => toggleSuggested(item.id) });
                     })}
                   </div>
-                )}
+                ))}
                 {ESSENTIAL_GROUP_META.map((group) => {
                   const items = essentialItems.filter((i) => i.group === group.id && inFilter(i));
                   if (items.length === 0) return null;

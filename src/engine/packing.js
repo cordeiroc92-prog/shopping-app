@@ -1,4 +1,4 @@
-import { OCCASIONS } from "../data/packing-rows.js";
+import { OCCASIONS, STARTER_SUGGESTED } from "../data/packing-rows.js";
 import { addDays } from "./api.js";
 
 // Rendered as a sentence on the trip header. One occasion shows its note,
@@ -9,6 +9,16 @@ export function occasionSummary(ids) {
   if (chosen.length === 0) return null;
   if (chosen.length === 1) return `${chosen[0].label} · ${chosen[0].note}`;
   return chosen.map((o) => o.label).join(" · ");
+}
+
+// What picking these plans puts on the list, a few names per plan, so a choice
+// shows its effect straight away. Weather can still rule the rest out.
+export function planAdds(ids, each = 3) {
+  const names = (ids || []).flatMap((id) => STARTER_SUGGESTED
+    .filter((r) => r.alsoFor?.[id] || (r.occasions?.includes(id) && r.warmMin == null && r.coolMax == null) || (id === "beach" && r.coastal))
+    .sort((a, b) => !!b.occasions - !!a.occasions || !!b.category - !!a.category)
+    .slice(0, each).map((r) => r.label.toLowerCase()));
+  return [...new Set(names)];
 }
 
 // Splits trip days across countries as evenly as possible, giving the remainder
@@ -167,7 +177,8 @@ export function adapterEssentialFor(countries) {
 // Whether an essential is relevant to this trip's forecast, coast and length.
 // Ungated items always show; weather-gated ones stay hidden until the forecast
 // loads so we never surface sunscreen and hand cream at the same time.
-export function essentialShows(item, conditions, coastalDays, tripDays) {
+export function essentialShows(item, conditions, coastalDays, tripDays, occasions = []) {
+  if (item.plans?.some((p) => occasions.includes(p))) return true;
   if (item.longMin != null && tripDays < item.longMin) return false;
   if (item.coastal && coastalDays === 0) return false;
   if (!conditions) return item.warmMin == null && item.coolMax == null && !item.rain;
@@ -189,10 +200,28 @@ export function tripForecast(segments) {
     else if (s.weather === "error") out.failed.push(s.label);
     else {
       if (s.weather.source === "seasonal") out.typical = true;
-      s.weather.days.forEach((d, i) => out.days.push({ ...d, date: addDays(s.start, i), city: s.label }));
+      const typical = s.weather.source === "seasonal";
+      s.weather.days.forEach((d, i) => out.days.push({ ...d, date: addDays(s.start, i), city: s.label, typical }));
     }
   }
   return out;
+}
+
+// Far-off weather in words, one entry per stop. Last year's individual days say
+// nothing about this year's, so only averages and extremes are worth showing.
+const feels = (t) => (t >= 28 ? "hot" : t >= 22 ? "warm" : t >= 15 ? "mild" : t >= 8 ? "cool" : t >= 1 ? "cold" : "freezing");
+export function typicalByCity(days) {
+  const cities = new Map();
+  days.filter((d) => d.typical).forEach((d) => cities.set(d.city, [...(cities.get(d.city) || []), d]));
+  const avg = (list) => Math.round(list.reduce((a, b) => a + b, 0) / list.length);
+  return [...cities].map(([city, list]) => {
+    const hi = avg(list.map((d) => d.hi)), lo = avg(list.map((d) => d.lo));
+    return {
+      city, hi, lo, days: list.length, rainDays: list.filter((d) => d.icon === "rain").length,
+      max: Math.max(...list.map((d) => d.hi)), min: Math.min(...list.map((d) => d.lo)),
+      feel: `${feels(hi)} days, ${feels(lo)} nights`,
+    };
+  });
 }
 
 export function conditionsFrom({ days, typical }) {
@@ -229,7 +258,24 @@ export function mergeRows(saved, current, isOver = false) {
 // Decide whether a candidate item belongs on THIS trip, how many, and why.
 // Driven entirely by the declarative gating fields on the item + the aggregated
 // forecast (conditions), so adding a new item never means touching this function.
+//
+// A plan can call for a row the weather wouldn't (a swimsuit for a spa in
+// January). The weather's own reason wins when both apply.
 export function recommendFor(item, conditions, legs, tripDays, occasions) {
+  const byWeather = weatherAndOccasions(item, conditions, legs, tripDays, occasions);
+  if (byWeather.show || !item.alsoFor) return byWeather;
+  const plan = [...(occasions || [])].find((o) => item.alsoFor[o]);
+  return plan ? { show: true, qty: quantityFor(item, tripDays), reason: item.alsoFor[plan] } : byWeather;
+}
+
+// Scales with trip length, clamped to the item's sensible range.
+function quantityFor(item, tripDays) {
+  if (!item.perDays) return null;
+  const base = Math.ceil(tripDays / item.perDays) + (item.spare ? 1 : 0);
+  return Math.min(item.qtyMax ?? 99, Math.max(item.qtyMin ?? 1, base));
+}
+
+function weatherAndOccasions(item, conditions, legs, tripDays, occasions) {
   const coastalDays = legs.filter((l) => l.coastal).reduce((s, l) => s + (l.nights || 0), 0);
 
   const chosen = occasions instanceof Set ? occasions : new Set(occasions || []);
@@ -247,11 +293,7 @@ export function recommendFor(item, conditions, legs, tripDays, occasions) {
   // day. Saying so turns swimwear back on.
   const beachPlans = chosen.has("beach");
 
-  // Quantity: scale with trip length, clamp to the item's sensible range.
-  const base = item.perDays ? Math.ceil(tripDays / item.perDays) + (item.spare ? 1 : 0) : null;
-  const qty = base != null
-    ? Math.min(item.qtyMax != null ? item.qtyMax : 99, Math.max(item.qtyMin != null ? item.qtyMin : 1, base))
-    : null;
+  const qty = quantityFor(item, tripDays);
 
   const gated = item.warmMin != null || item.coolMax != null || item.rain || item.sun || item.coastal;
 

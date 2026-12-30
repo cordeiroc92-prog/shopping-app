@@ -54,17 +54,30 @@ export const CLIMATE_PRIORITY = ["rain", "water", "cool", "warm"];
    the app will never suggest a slip dress or heeled sandals, because nothing
    in the weather asks for them.
 
-   Only occasions that actually change the list are offered. "Lots of walking"
-   was cut for that reason: walking shoes and a day bag are already ungated
-   rows that show on every trip, so the option would have been a control that
-   did nothing.
+   Every plan here has to change the list; a check proves it. A plan does that
+   through rows made for it (`occasions`) or by calling for a row the weather
+   alone wouldn't (`alsoFor`, plan id -> the reason shown).
 --------------------------------------------------- */
+export const PLAN_GROUPS = ["Exploring", "Going out", "On the water", "Active", "Also"];
 export const OCCASIONS = [
-  { id: "walking", label: "Mostly walking", note: "sightseeing on foot" },
-  { id: "beach", label: "Beach days", note: "even if you're staying inland" },
-  { id: "dinners", label: "Dinner plans", note: "one nicer look" },
-  { id: "event", label: "A wedding or event", note: "something formal" },
-  { id: "work", label: "Some work days", note: "smart enough for a meeting" },
+  { id: "walking", group: "Exploring", label: "Lots of walking", note: "sightseeing on foot" },
+  { id: "hiking", group: "Exploring", label: "Hiking", note: "trails and uneven ground" },
+  { id: "sites", group: "Exploring", label: "Temples or churches", note: "covered shoulders and knees" },
+  { id: "safari", group: "Exploring", label: "Safari or wildlife", note: "neutral layers and long sleeves" },
+  { id: "camping", group: "Exploring", label: "Camping", note: "nights outdoors" },
+  { id: "dinners", group: "Going out", label: "Dinner plans", note: "one nicer look" },
+  { id: "nights", group: "Going out", label: "Bars or dancing", note: "something for a night out" },
+  { id: "festival", group: "Going out", label: "Concert or festival", note: "long days on your feet" },
+  { id: "event", group: "Going out", label: "Wedding or event", note: "something formal" },
+  { id: "beach", group: "On the water", label: "Beach days", note: "even if you're staying inland" },
+  { id: "pool", group: "On the water", label: "Pool or spa", note: "swimwear in any season" },
+  { id: "boat", group: "On the water", label: "Boat or cruise", note: "breezy decks" },
+  { id: "watersports", group: "On the water", label: "Snorkeling or surfing", note: "time in the water" },
+  { id: "workout", group: "Active", label: "Gym, running or yoga", note: "workout clothes" },
+  { id: "cycling", group: "Active", label: "Cycling", note: "long rides" },
+  { id: "snow", group: "Active", label: "Skiing or snow", note: "warm, dry layers" },
+  { id: "work", group: "Also", label: "Work days", note: "smart enough for a meeting" },
+  { id: "kids", group: "Also", label: "Traveling with kids", note: "a few extras for the journey" },
 ];
 
 // Candidate packing catalogue. This is deliberately broad — recommendFor()
@@ -92,32 +105,32 @@ export const STARTER_SUGGESTED = [
   { id: "s5", label: "Sandals", reason: "warm-weather footwear", packed: false, category: "shoes", kind: "sandals", climate: "warm", warmMin: 23 },
   // Cool / cold clothing
   { id: "s6", label: "Knit sweaters", reason: "for the cold", packed: false, category: "knitwear", kind: "sweater", climate: "cool", coolMax: 13, perDays: 4, qtyMin: 1, qtyMax: 3, why: "cool" },
-  { id: "s7", label: "Warm coat", reason: "cold days and nights", packed: false, category: "outerwear", kind: "coat", climate: "cool", coolMax: 6 },
-  { id: "s8", label: "Evening layer", reason: "cooler evenings", packed: false, category: "knitwear", kind: "cardigan", climate: "cool", coolMax: 17, perDays: 5, qtyMin: 1, qtyMax: 2, why: "cool" },
-  { id: "s9", label: "Light scarf", reason: "cooler mornings", packed: false, category: "accessories", kind: "scarf", climate: "cool", coolMax: 12, why: "cool" },
+  { id: "s7", label: "Warm coat", reason: "cold days and nights", packed: false, category: "outerwear", kind: "coat", climate: "cool", coolMax: 6, alsoFor: { snow: "for the slopes and the cold" } },
+  { id: "s8", label: "Evening layer", reason: "cooler evenings", packed: false, category: "knitwear", kind: "cardigan", climate: "cool", coolMax: 17, perDays: 5, qtyMin: 1, qtyMax: 2, why: "cool", alsoFor: { boat: "it gets breezy on deck", camping: "for sitting out after dark" } },
+  { id: "s9", label: "Light scarf", reason: "cooler mornings", packed: false, category: "accessories", kind: "scarf", climate: "cool", coolMax: 12, why: "cool", alsoFor: { sites: "to cover your shoulders" } },
   // Cold-weather basics. `fewerIfWarm`: when the days are warm these are only
   // for cool evenings, so the smallest number is enough.
-  { id: "s28", label: "Long-sleeve tops", reason: "layers for the cold", packed: false, category: "tops", kind: "long-sleeve", climate: "any", coolMax: 14, perDays: 2, qtyMin: 1, qtyMax: 5, fewerIfWarm: true },
+  { id: "s28", label: "Long-sleeve tops", reason: "layers for the cold", packed: false, category: "tops", kind: "long-sleeve", climate: "any", coolMax: 14, perDays: 2, qtyMin: 1, qtyMax: 5, fewerIfWarm: true, alsoFor: { safari: "covers your arms from sun and insects" } },
   { id: "s26", label: "Jeans", reason: "for cooler days", packed: false, category: "bottoms", kind: "jeans", climate: "any", coolMax: 14, perDays: 5, qtyMin: 1, qtyMax: 2, fewerIfWarm: true },
   { id: "s27", label: "Warm pants", reason: "for the coldest days", packed: false, category: "bottoms", kind: "casual-pants", climate: "any", coolMax: 8, perDays: 5, qtyMin: 1, qtyMax: 2, fewerIfWarm: true },
-  { id: "s29", label: "Warm boots", reason: "cold or wet streets", packed: false, category: "shoes", kind: "ankle-boots", climate: "cool", coolMax: 3 },
-  { id: "s30", label: "Gloves", reason: "near freezing", packed: false, category: "accessories", kind: "gloves", climate: "cool", coolMax: 3, why: "cool" },
-  { id: "s31", label: "Warm hat", reason: "near freezing", packed: false, category: "accessories", kind: "beanie", climate: "cool", coolMax: 3, why: "cool" },
-  { id: "s32", label: "Thermal base layers", search: "womens thermal base layer set", reason: "below freezing", packed: false, category: null, coolMax: -3, perDays: 4, qtyMin: 1, qtyMax: 2, why: "cool" },
+  { id: "s29", label: "Warm boots", reason: "cold or wet streets", packed: false, category: "shoes", kind: "ankle-boots", climate: "cool", coolMax: 3, alsoFor: { snow: "for snowy streets" } },
+  { id: "s30", label: "Gloves", reason: "near freezing", packed: false, category: "accessories", kind: "gloves", climate: "cool", coolMax: 3, why: "cool", alsoFor: { snow: "for the snow" } },
+  { id: "s31", label: "Warm hat", reason: "near freezing", packed: false, category: "accessories", kind: "beanie", climate: "cool", coolMax: 3, why: "cool", alsoFor: { snow: "for the snow" } },
+  { id: "s32", label: "Thermal base layers", search: "womens thermal base layer set", reason: "below freezing", packed: false, category: null, coolMax: -3, perDays: 4, qtyMin: 1, qtyMax: 2, why: "cool", alsoFor: { snow: "under your ski layers" } },
   // Rain
-  { id: "s10", label: "Light rain jacket", reason: "in case of rain", packed: false, category: "outerwear", kind: "rain-jacket", climate: "rain", rain: true, why: "rain" },
+  { id: "s10", label: "Light rain jacket", reason: "in case of rain", packed: false, category: "outerwear", kind: "rain-jacket", climate: "rain", rain: true, why: "rain", alsoFor: { hiking: "in case the weather turns", camping: "in case the weather turns", boat: "keeps spray and wind off" } },
   { id: "s11", label: "Compact umbrella", search: "compact travel umbrella windproof", reason: "in case of rain", packed: false, category: null, rain: true, why: "rain" },
   // Sun / UV
-  { id: "s12", label: "Sunglasses", reason: "glare and UV protection", packed: false, category: "accessories", kind: "sunglasses", climate: "warm", sun: true },
-  { id: "s13", label: "Sun hat", reason: "shade for your face in the heat", packed: false, category: "accessories", kind: "sun-hat", climate: "warm", sun: true, warmMin: 20 },
-  { id: "s14", label: "Sunscreen SPF 50", search: "sunscreen spf 50 travel size", reason: "strong UV, reapply near water", packed: false, category: null, sun: true, warmMin: 18 },
+  { id: "s12", label: "Sunglasses", reason: "glare and UV protection", packed: false, category: "accessories", kind: "sunglasses", climate: "warm", sun: true, alsoFor: { snow: "snow reflects the sun", boat: "glare off the water" } },
+  { id: "s13", label: "Sun hat", reason: "shade for your face in the heat", packed: false, category: "accessories", kind: "sun-hat", climate: "warm", sun: true, warmMin: 20, alsoFor: { safari: "shade on open drives", hiking: "shade on the trail" } },
+  { id: "s14", label: "Sunscreen SPF 50", search: "sunscreen spf 50 travel size", reason: "strong UV, reapply near water", packed: false, category: null, sun: true, warmMin: 18, alsoFor: { snow: "snow reflects the sun", hiking: "hours outdoors", boat: "sun reflects off the water", safari: "hours outdoors" } },
   // Coastal / beach
-  { id: "s15", label: "Swimwear", reason: "for beach and pool days", packed: false, category: "swimwear", kind: "bikini", climate: "water", coastal: true, warmMin: 20, perDays: 3, qtyMin: 2, qtyMax: 4, why: "coastal" },
+  { id: "s15", label: "Swimwear", reason: "for beach and pool days", packed: false, category: "swimwear", kind: "bikini", climate: "water", coastal: true, warmMin: 20, perDays: 3, qtyMin: 2, qtyMax: 4, why: "coastal", alsoFor: { pool: "for the pool or spa", boat: "for a swim", watersports: "for time in the water" } },
   { id: "s25", label: "Beach cover-up", reason: "beach-to-bar throw-on", packed: false, category: "swimwear", kind: "coverup", climate: "water", coastal: true, warmMin: 22, perDays: 5, qtyMin: 1, qtyMax: 2, why: "coastal" },
   { id: "s16", label: "Quick-dry beach towel", search: "quick dry microfibre beach towel", reason: "for beach and pool days", packed: false, category: null, coastal: true },
-  { id: "s17", label: "Flip-flops / water shoes", reason: "sand, pool decks, wet surfaces", packed: false, category: "shoes", kind: "sandals", climate: "warm", coastal: true },
+  { id: "s17", label: "Flip-flops / water shoes", reason: "sand, pool decks, wet surfaces", packed: false, category: "shoes", kind: "sandals", climate: "warm", coastal: true, alsoFor: { pool: "for wet floors", watersports: "for rocks and hot sand" } },
   // Tropical extras
-  { id: "s18", label: "Insect repellent", search: "insect repellent travel deet", reason: "mosquitoes near the coast and after rain", packed: false, category: null, warmMin: 24 },
+  { id: "s18", label: "Insect repellent", search: "insect repellent travel deet", reason: "mosquitoes near the coast and after rain", packed: false, category: null, warmMin: 24, alsoFor: { safari: "insects at dawn and dusk", camping: "insects at dusk" } },
   // Everyday essentials (always relevant)
   { id: "s19", label: "Comfortable walking shoes", reason: "daily walking and sightseeing", packed: false, category: "shoes", kind: "sneakers", climate: "any" },
   { id: "s20", label: "Day bag", reason: "daily essentials on the go", packed: false, category: "bags", kind: "crossbody", climate: "any" },
@@ -130,15 +143,41 @@ export const STARTER_SUGGESTED = [
   // list because heels, a clutch and earrings serve a dinner and a wedding
   // equally, and duplicating the rows per occasion would show them twice.
   // Every `kind` here has real products in CATALOG, so "Find it" can't dead-end.
-  { id: "o-shoes2", label: "Second pair of comfortable shoes", reason: "so you can rotate them on long walking days", packed: false, category: "shoes", kind: "sneakers", climate: "any", occasions: ["walking"] },
-  { id: "o-dress", label: "Nicer dress or jumpsuit", reason: "for dinner plans", packed: false, category: "dresses", kind: "slip-dress", climate: "any", occasions: ["dinners"], perDays: 7, qtyMin: 1, qtyMax: 2 },
+  { id: "o-shoes2", label: "Second pair of comfortable shoes", reason: "to switch between on long days", packed: false, category: "shoes", kind: "sneakers", climate: "any", occasions: ["walking", "festival"] },
+  { id: "o-dress", label: "Nicer dress or jumpsuit", reason: "for dinner plans", packed: false, category: "dresses", kind: "slip-dress", climate: "any", occasions: ["dinners"], perDays: 7, qtyMin: 1, qtyMax: 2, alsoFor: { nights: "for a night out" } },
   { id: "o-cocktail", label: "Cocktail dress", reason: "for the event", packed: false, category: "dresses", kind: "cocktail-dress", climate: "any", occasions: ["event"], qtyMin: 1, qtyMax: 2 },
   { id: "o-gown", label: "Formal gown", reason: "if the dress code is black tie", packed: false, category: "dresses", kind: "gown", climate: "any", occasions: ["event"] },
-  { id: "o-heels", label: "Heeled sandals", reason: "to dress an outfit up", packed: false, category: "shoes", kind: "heeled-sandals", climate: "any", occasions: ["dinners", "event"], warmMin: 16 },
-  { id: "o-clutch", label: "Evening clutch", reason: "for evenings out", packed: false, category: "bags", kind: "clutch", climate: "any", occasions: ["dinners", "event"] },
-  { id: "o-earrings", label: "Statement earrings", reason: "one pair changes a whole look", packed: false, category: "accessories", kind: "earrings", climate: "any", occasions: ["dinners", "event"] },
+  { id: "o-heels", label: "Heeled sandals", reason: "to dress an outfit up", packed: false, category: "shoes", kind: "heeled-sandals", climate: "any", occasions: ["dinners", "event", "nights"], warmMin: 16 },
+  { id: "o-clutch", label: "Evening clutch", reason: "for evenings out", packed: false, category: "bags", kind: "clutch", climate: "any", occasions: ["dinners", "event", "nights"] },
+  { id: "o-earrings", label: "Statement earrings", reason: "one pair changes a whole look", packed: false, category: "accessories", kind: "earrings", climate: "any", occasions: ["dinners", "event", "nights"] },
   { id: "o-blazer", label: "Blazer", reason: "for work days", packed: false, category: "outerwear", kind: "blazer", climate: "any", occasions: ["work"] },
   { id: "o-trousers", label: "Smart trousers", reason: "for work days", packed: false, category: "bottoms", kind: "wide-leg-pants", climate: "any", occasions: ["work"], perDays: 4, qtyMin: 1, qtyMax: 3 },
+  { id: "o-flats", label: "Smart flats or loafers", reason: "dressy, without open toes", packed: false, category: "shoes", kind: "flats", climate: "any", occasions: ["dinners", "event", "nights"], coolMax: 12, alsoFor: { work: "for work days" } },
+  { id: "o-hike-boots", label: "Hiking boots or trail shoes", reason: "grip on uneven ground", packed: false, category: "shoes", kind: "hiking-boots", climate: "any", occasions: ["hiking", "camping"] },
+  { id: "o-hike-pants", label: "Hiking pants", reason: "light, tough and quick to dry", packed: false, category: "bottoms", kind: "hiking-pants", climate: "any", occasions: ["hiking", "camping", "safari"], perDays: 4, qtyMin: 1, qtyMax: 2 },
+  { id: "o-modest", label: "Skirt below the knee", reason: "loose pants work too", packed: false, category: "bottoms", kind: "skirt", climate: "any", occasions: ["sites"] },
+  { id: "o-gym-top", label: "Workout tops", reason: "for exercise", packed: false, category: "tops", kind: "workout-top", climate: "any", occasions: ["workout", "cycling", "hiking"], perDays: 3, qtyMin: 1, qtyMax: 3 },
+  { id: "o-gym-bra", label: "Sports bras", reason: "for exercise", packed: false, category: "tops", kind: "sports-bra", climate: "any", occasions: ["workout", "cycling", "hiking"], perDays: 4, qtyMin: 1, qtyMax: 3 },
+  { id: "o-gym-legs", label: "Leggings", reason: "for exercise", packed: false, category: "bottoms", kind: "leggings", climate: "any", occasions: ["workout"], perDays: 4, qtyMin: 1, qtyMax: 2 },
+  { id: "o-bike", label: "Bike shorts", reason: "padded ones for long rides", packed: false, category: "bottoms", kind: "bike-shorts", climate: "any", occasions: ["cycling"], perDays: 4, qtyMin: 1, qtyMax: 2 },
+  { id: "o-rash", label: "Rash guard", reason: "sun and scrape protection", packed: false, category: "swimwear", kind: "rash-guard", climate: "water", occasions: ["watersports"] },
+  // Not clothing, so these sit under "Everything else", in a group of their own.
+  { id: "o-daypack", label: "Daypack", search: "lightweight hiking daypack", reason: "water, layers and snacks", packed: false, category: null, occasions: ["hiking"] },
+  { id: "o-hike-socks", label: "Hiking socks", search: "womens merino hiking socks", reason: "they prevent blisters", packed: false, category: null, occasions: ["hiking", "camping"], perDays: 3, qtyMin: 2, qtyMax: 4 },
+  { id: "o-blister", label: "Blister plasters", search: "blister plasters", reason: "for long days on foot", packed: false, category: null, occasions: ["walking", "hiking", "festival"] },
+  { id: "o-binoculars", label: "Binoculars", search: "compact binoculars", reason: "for spotting wildlife", packed: false, category: null, occasions: ["safari"] },
+  { id: "o-headlamp", label: "Headlamp", search: "rechargeable headlamp", reason: "hands-free light after dark", packed: false, category: null, occasions: ["camping"] },
+  { id: "o-sleeping", label: "Sleeping bag or liner", search: "travel sleeping bag liner", reason: "check what your campsite provides", packed: false, category: null, occasions: ["camping"] },
+  { id: "o-venue-bag", label: "Small bag the venue allows", search: "clear stadium bag", reason: "many have size or clear-bag rules", packed: false, category: null, occasions: ["festival"] },
+  { id: "o-earplugs", label: "Concert earplugs", search: "concert earplugs high fidelity", reason: "they protect your hearing", packed: false, category: null, occasions: ["festival"] },
+  { id: "o-ski-pants", label: "Ski or snow pants", search: "womens ski pants waterproof", reason: "or rent them there", packed: false, category: null, occasions: ["snow"] },
+  { id: "o-ski-socks", label: "Ski socks", search: "womens merino ski socks", reason: "tall enough for your boots", packed: false, category: null, occasions: ["snow"], perDays: 2, qtyMin: 2, qtyMax: 4 },
+  { id: "o-goggles", label: "Ski goggles", search: "womens ski goggles", reason: "or rent them there", packed: false, category: null, occasions: ["snow"] },
+  { id: "o-helmet", label: "Bike helmet", search: "womens bike helmet", reason: "or rent one there", packed: false, category: null, occasions: ["cycling"] },
+  { id: "o-laptop", label: "Laptop and charger", search: "laptop travel sleeve", reason: "for work days", packed: false, category: null, occasions: ["work"] },
+  { id: "o-kid-fun", label: "Snacks and small activities", search: "travel activities for kids", reason: "for the journey", packed: false, category: null, occasions: ["kids"] },
+  { id: "o-kid-change", label: "Spare outfit in your carry-on", search: "wet dry bag for kids clothes", reason: "for spills on the way", packed: false, category: null, occasions: ["kids"] },
+  { id: "o-kid-meds", label: "Kids' medicine and wipes", search: "kids travel first aid kit", reason: "hard to find in a hurry", packed: false, category: null, occasions: ["kids"] },
 ];
 
 /* ---------------------------------------------------
@@ -187,7 +226,7 @@ export const STARTER_OTHER = [
   { id: "e-aftersun", group: "health", label: "After-sun / aloe gel", packed: false, shop: true, search: "aloe vera after sun gel", warmMin: 25 },
   { id: "e-repellent", group: "health", label: "Insect repellent", packed: false, shop: true, search: "travel insect repellent", warmMin: 24 },
   { id: "e-lips", group: "health", label: "Lip balm & hand cream", packed: false, shop: true, search: "lip balm and hand cream travel", coolMax: 8 },
-  { id: "e-motion", group: "health", label: "Motion-sickness remedy", packed: false, shop: true, search: "motion sickness relief bands tablets", coastal: true, note: "handy for boats, ferries & cruises" },
+  { id: "e-motion", group: "health", label: "Motion-sickness remedy", packed: false, shop: true, search: "motion sickness relief bands tablets", coastal: true, note: "handy for boats, ferries & cruises", plans: ["boat"] },
   // Comfort & flight
   { id: "e-pillow", group: "comfort", label: "Neck pillow", packed: false, shop: true, search: "memory foam travel neck pillow" },
   { id: "e-eyemask", group: "comfort", label: "Eye mask & earplugs", packed: false, shop: true, search: "travel eye mask and earplugs set" },
@@ -293,9 +332,9 @@ const EXTRA_TYPES = [
   { label: "Chinos / khakis", kind: "chinos", category: "bottoms", climate: "any", fills: "casual-pants", words: "pants trousers" },
   { label: "Cargo pants", kind: "cargo-pants", category: "bottoms", climate: "any", fills: "casual-pants", words: "trousers utility" },
   { label: "Cropped pants / capris", kind: "capris", category: "bottoms", climate: "warm", words: "trousers culottes" },
-  { label: "Leggings", kind: "leggings", category: "bottoms", climate: "any", fills: "casual-pants", words: "pants tights yoga gym workout activewear" },
+  { label: "Leggings", kind: "leggings", category: "bottoms", climate: "any", words: "pants tights yoga gym workout activewear" },
   { label: "Joggers / sweatpants", kind: "joggers", category: "bottoms", climate: "any", fills: "casual-pants", words: "pants track lounge sweats" },
-  { label: "Hiking pants", kind: "hiking-pants", category: "bottoms", climate: "any", fills: "casual-pants", words: "trousers outdoor trekking" },
+  { label: "Hiking pants", kind: "hiking-pants", category: "bottoms", climate: "any", words: "trousers outdoor trekking" },
   { label: "Leather pants", kind: "leather-pants", category: "bottoms", climate: "any", fills: "casual-pants", words: "trousers faux" },
   { label: "Bike shorts", kind: "bike-shorts", category: "bottoms", climate: "any", words: "gym workout activewear cycling" },
   { label: "Overalls", kind: "overalls", category: "bottoms", climate: "any", words: "dungarees denim pants" },
@@ -320,10 +359,10 @@ const EXTRA_TYPES = [
   { label: "Water shoes", kind: "water-shoes", category: "shoes", climate: "warm", fills: "sandals", words: "aqua swim" },
   { label: "Heels / pumps", kind: "heels", category: "shoes", climate: "any", fills: "heeled-sandals", words: "stilettos" },
   { label: "Ballet flats", kind: "flats", category: "shoes", climate: "any", words: "ballerina mary janes" },
-  { label: "Loafers", kind: "loafers", category: "shoes", climate: "any", words: "oxfords flats moccasins" },
+  { label: "Loafers", kind: "loafers", category: "shoes", climate: "any", fills: "flats", words: "oxfords flats moccasins" },
   { label: "Mules / clogs", kind: "mules", category: "shoes", climate: "any", words: "slip-on" },
   { label: "Tall boots", kind: "tall-boots", category: "shoes", climate: "cool", fills: "ankle-boots", words: "knee high" },
-  { label: "Hiking boots", kind: "hiking-boots", category: "shoes", climate: "any", fills: "sneakers", words: "walking trail" },
+  { label: "Hiking boots", kind: "hiking-boots", category: "shoes", climate: "any", words: "walking trail" },
   { label: "Winter / snow boots", kind: "snow-boots", category: "shoes", climate: "cool", fills: "ankle-boots", words: "" },
   { label: "Rain boots", kind: "rain-boots", category: "shoes", climate: "rain", words: "wellies wellington rubber" },
 

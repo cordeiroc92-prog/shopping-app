@@ -97,7 +97,8 @@ export function ownedCountFor(item, wardrobe, garments = []) {
 
 // The closet type a packing row is answered with.
 export function archetypeFor(item) {
-  return (item.kind && WARDROBE_ARCHETYPES.find((a) => a.kind === item.kind)) ||
+  // Types outside the quick-count deck work too: same shape, their own id.
+  return (item.kind && (WARDROBE_ARCHETYPES.find((a) => a.kind === item.kind) || GARMENT_TYPES.find((a) => a.kind === item.kind))) ||
     WARDROBE_ARCHETYPES.find((a) => a.category === item.category) || null;
 }
 

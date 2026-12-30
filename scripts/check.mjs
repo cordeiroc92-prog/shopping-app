@@ -339,13 +339,21 @@ check("occasion and weather both have to agree", () => {
 check("a Set works as well as an array", () => {
   eq(A.recommendFor(occRow("o-blazer"), hot, inlandLegs, 14, new Set(["work"])).show, true);
 });
-check("every occasion kind has products to shop", () => {
-  // Otherwise "Find it" dead-ends, which is worse than not suggesting it.
-  const missing = A.STARTER_SUGGESTED
-    .filter((i) => i.occasions && i.kind)
-    .filter((i) => !A.CATALOG.some((c) => c.kind === i.kind))
-    .map((i) => i.kind);
-  eq(missing, [], "kinds with no catalog products");
+check("every item for a plan can be shopped", () => {
+  // Clothing we don't stock goes to an Amazon search by name; anything else
+  // needs its own search words or the Shop link looks for something vague.
+  eq(A.STARTER_SUGGESTED.filter((i) => i.occasions && !i.category && !i.search).map((i) => i.id), [], "no search words");
+});
+check("a plan can call for something the weather wouldn't", () => {
+  const says = (id, c, plan) => { const x = A.recommendFor(row(id), c, inlandLegs, 7, plan); return x.show && x.reason; };
+  eq(says("s15", cold, []), false); eq(says("s15", cold, ["pool"]), "for the pool or spa", "a spa in winter");
+  eq(says("s9", hot, ["sites"]), "to cover your shoulders");
+  ok(/lows around/.test(says("s9", cold, ["sites"])), "the weather's own reason comes first");
+  eq(says("o-heels", cold, ["nights"]), false, "sandals still wait for warmth");
+});
+check("picking a plan says what it adds", () => {
+  for (const o of A.OCCASIONS) { ok(A.planAdds([o.id]).length > 0, `${o.id} promises nothing`); ok(A.PLAN_GROUPS.includes(o.group), `${o.id} has no group, so nobody can pick it`); }
+  ok(A.planAdds(["hiking"]).some((x) => /hiking boots/.test(x)));
 });
 check("every OCCASIONS entry actually changes the list", () => {
   // An option that adds nothing is a control that lies about doing something.
@@ -358,9 +366,8 @@ check("every OCCASIONS entry actually changes the list", () => {
       .map((i) => i.id)
       .sort()
       .join(",");
-  const none = visible([]);
   for (const o of A.OCCASIONS) {
-    ok(visible([o.id]) !== none, `context "${o.id}" changes nothing about the packing list`);
+    ok(visible([o.id]) !== visible([]), `context "${o.id}" changes nothing about the packing list`);
   }
   return A.OCCASIONS.length + " contexts";
 });
@@ -906,9 +913,10 @@ check("far-off weather is never called a forecast", () => {
   eq([c.minLo, c.maxHi, c.rainDays], [-1, 6, 1]);
   eq(A.recommendFor(rowOf("s10"), c, inlandLegs, 7).reason, "usually about 1 rainy day");
   const html = render(A.WeatherStrip, { forecast: f });
-  const over = render(A.WeatherStrip, { past: true, forecast: { ...f, typical: false } });
+  const over = render(A.WeatherStrip, { past: true, forecast: { ...f, typical: false, days: f.days.map((d) => ({ ...d, typical: false })) } });
   ok(/Rain on 1 day/.test(over) && !/likely|Forecast/.test(over), "a finished trip talks about the future");
-  ok(/Typical weather/.test(html) && !/>Forecast</.test(html) && /Try again/.test(html), "the strip is wrong about a far-off trip");
+  ok(/Cold days, freezing nights/.test(html) && /Based on last year/.test(html) && /Try again/.test(html), "the summary is missing");
+  ok(!/>Forecast</.test(html) && !/Day by day/.test(html), "last year's days are drawn as if they were a forecast");
 });
 check("reopening a trip keeps what you chose, and gains new rows", () => {
   const saved = [{ id: "s1", label: "Old name", packed: true, pieces: ["g1"], haveQty: 2 }, { id: "s3", out: true }];
