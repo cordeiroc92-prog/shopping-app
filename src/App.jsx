@@ -4685,7 +4685,7 @@ function Logo() {
       <rect x="7" y="13" width="28" height="26" rx="4" fill="none" stroke="#171512" strokeWidth="2" />
       <text x="21" y="30" textAnchor="middle" fontFamily={FONT_DISPLAY} fontSize="10.5" fontWeight="700" letterSpacing="-0.02em" fill="#171512">FLY</text>
       <text x="46" y="24" fontFamily={FONT_DISPLAY} fontSize="19" fontWeight="700" letterSpacing="-0.02em" fill="#171512">Feel Like You</text>
-      <text x="47" y="36" fontFamily={FONT_BODY} fontSize="7.5" letterSpacing="1.4" fill="#8C8880">STYLE THAT'S ACTUALLY YOURS</text>
+      <text x="47" y="36" fontFamily={FONT_BODY} fontSize="7.5" letterSpacing="1.4" fill="#8C8880">PLAN, PACK, SHARE</text>
     </svg>
   );
 }
