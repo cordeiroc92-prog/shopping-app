@@ -2918,7 +2918,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
               {shopItem && shopItem._gap > 0
                 ? `This trip calls for about ${shopItem._needed} and you own ${shopItem._owned}. Here ${shopItem._gap === 1 ? "is" : "are"} ${shopItem._gap} more${pins.length === 0 ? ", starting with what's trending." : ", ranked to your style."}`
                 : pins.length === 0
-                ? "Trending and best-value picks to start. Like a few pieces in Discover and these get ranked to your taste."
+                ? "Trending and best-value picks to start. Like a few pieces in the Feed and these get ranked to your taste."
                 : "Ranked using the colours and price range you've liked."}
             </p>
             <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
@@ -4628,11 +4628,13 @@ function PrivacyModal({ onClose }) {
    what FLY does in plain terms and gates the app behind a lightweight sign-in,
    the same shape as LTK's landing flow: explain, then let the person in.
 --------------------------------------------------- */
+// Only what someone can use today. This list once sold two features that had
+// been taken out of the app.
 const GATEWAY_FEATURES = [
-  { icon: Compass, title: "Discover", body: "Swipe through pieces ranked to your taste. Every like refines what shows up next." },
-  { icon: Luggage, title: "Trip planning", body: "Build an itinerary and get a packing list built from the real forecast at each stop." },
-  { icon: ShoppingBag, title: "Your closet", body: "Tell FLY what you already own. Trips show what you're missing and what to buy." },
-  { icon: Bell, title: "Price watching", body: "Track pieces you're eyeing and get told when the price actually drops." },
+  { icon: CloudSun, title: "Packed for the forecast", body: "Add your stops and dates. Your list is built around the weather expected at each one." },
+  { icon: Luggage, title: "And for your plans", body: "Beach days, dinner plans, a wedding. Say what you'll be doing and the list changes to match." },
+  { icon: ShoppingBag, title: "Your closet counts", body: "Tell FLY what you own, with photos or just rough numbers, and it comes off what you need to buy." },
+  { icon: Heart, title: "Shop only the gap", body: "See what's missing before you go, with picks that learn from the pieces you like." },
 ];
 
 // Where a password-reset link actually lands. Supabase has already signed the
@@ -4806,10 +4808,10 @@ function Gateway({ onEnter }) {
         <div style={{ marginTop: 56, maxWidth: 560 }}>
           <span style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", textTransform: "uppercase", color: "#9E3B52" }}>style that's actually yours</span>
           <h1 style={{ fontFamily: FONT_DISPLAY, letterSpacing: "-0.02em", fontSize: 32, lineHeight: 1.05, fontWeight: 700, margin: "10px 0 16px" }}>
-            The wardrobe that plans your next trip with you.
+            Pack for the weather, starting with what you own.
           </h1>
           <p style={{ fontSize: 15, lineHeight: 1.55, color: "#8C8880", margin: 0 }}>
-            FLY learns your taste, keeps track of what you own, and turns every trip into a packing list, so it can tell you exactly what's missing before you go.
+            Tell FLY where you're going. It checks the forecast, looks through your closet, and shows you what to pack and what's missing before you go.
           </p>
         </div>
 

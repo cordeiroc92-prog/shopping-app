@@ -760,6 +760,19 @@ check("the crawler fallback survives in index.html", () => {
     "the no-JS fallback content is gone");
   ok(/guides/.test(indexHtml), "the fallback lost its guide links");
 });
+check("no public page sells a feature that isn't in the app", () => {
+  // Discover and Price watching were advertised for months after they left the
+  // nav, on the first page a visitor or an affiliate reviewer reads.
+  const pages = {
+    gateway: render(A.Gateway, { onEnter() {} }),
+    "index.html": indexHtml,
+    about: readFileSync(join(ROOT, "public", "about", "index.html"), "utf8"),
+  };
+  for (const [name, html] of Object.entries(pages)) {
+    const hit = /\bDiscover\b|price[- ](watch|drop|track|actually)|swipe/i.exec(html);
+    ok(!hit, `${name} mentions "${hit?.[0]}"`);
+  }
+});
 check("the fonts are loaded from index.html", () => {
   ok(/Bricolage\+Grotesque/.test(indexHtml), "Bricolage Grotesque link missing");
   ok(/Inter/.test(indexHtml), "Inter link missing");
