@@ -111,7 +111,7 @@ let patched = source
 // functions and data tables are imported from their own modules below.
 patched += `
 export { MatchCard, ShopTheLook, FeedScreen, ShelfScreen, ClosetScreen, TripPlannerScreen,
-         Gateway, SetNewPassword, GarmentDetail, AddByLink, LinkResult, PackRow, ItemSheet, WeatherStrip, SharedTrip, ShareSheet, SharedLinks, TABS, C };
+         Gateway, SetNewPassword, GarmentDetail, AddByLink, LinkResult, PackRow, ItemSheet, WeatherStrip, SharedTrip, SharedItem, ShareSheet, SharedLinks, TABS, C };
 `;
 
 const { transform } = await import("esbuild");
@@ -136,6 +136,7 @@ const A = {
   ...(await import(srcUrl("engine/wardrobe.js"))),
   ...(await import(srcUrl("engine/scoring.js"))),
   ...(await import(srcUrl("engine/share.js"))),
+  ...(await import(srcUrl("engine/similar.js"))),
   ...(await import(srcUrl("engine/api.js"))),
 };
 const render = (Comp, props = {}) => renderToStaticMarkup(React.createElement(Comp, props));
@@ -984,9 +985,25 @@ check("a shared trip shows the list and what went unused", () => {
   const html = render(A.SharedTrip, { trip: A.shareCopy(shareable, { name: "Maya" }) });
   ok(/Packed by Maya/.test(html) && /July 2027, 5 nights/.test(html) && /Warm days, mild nights/.test(html) && /Hiking boots/.test(html));
   ok(/Didn(&#x27;|')t use it/.test(html) && /2 items/.test(html), "unused items aren't marked");
-  ok(!/href=/.test(html), "a shared trip shouldn't sell anything");
+  ok(!/href=/.test(html) && !/<button/.test(html), "the preview on the share screen shouldn't be tappable");
+  const open = render(A.SharedTrip, { trip: A.shareCopy(shareable), onItem() {} });
+  eq((open.match(/<button/g) || []).length, A.shareCopy(shareable).items.length, "every item should open");
   ok(!/unused/.test(JSON.stringify(A.shareCopy({ ...shareable, ended: false }))), "marked unused before the trip is over");
   render(A.SharedTrip, { trip: { title: "Bare", items: [] } });
+});
+check("Find similar shows the right type of thing, or only a search", () => {
+  const feed = ["Raffia Crossbody Bag", "Crossbody Phone Pouch", "Laptop Briefcase & Backpack", "Clutch Wallet"].map((title, i) => ({ id: `p${i}`, title, category: "bags", store: "Shop", price: 65, sourceUrl: `https://awin.test/${i}` }));
+  const bag = { label: "Day bag", kind: "crossbody", qty: 1 }, coat = { label: "Warm coat", kind: "coat", qty: 1 };
+  eq(A.similarProducts(bag, feed).map((p) => p.id), ["p0"]);
+  eq([A.similarProducts(coat, feed), A.similarProducts(bag, A.CATALOG), A.similarProducts({ label: "Compact umbrella" }, feed)], [[], [], []], "wrong, sample or unrelated products");
+  eq([A.searchTitle(bag, "Black"), A.searchTitle(coat), A.searchTitle({ label: "Compact umbrella" }), A.searchTitle({ label: "Ski socks" })],
+    ["womens black crossbody bags", "womens warm coat", "compact travel umbrella windproof", "womens merino ski socks"]);
+  // Everything that can be shared has to turn into sensible words.
+  const all = [...A.STARTER_SUGGESTED.filter(A.canShareRow), ...A.GARMENT_TYPES].map((r) => A.searchWords({ label: r.label, kind: r.kind }));
+  eq(all.filter((w) => !w || /[/&]|\bother\b|undefined/.test(w)), []);
+  const html = render(A.SharedItem, { item: bag, products: feed, onClose() {} });
+  ok(/Raffia Crossbody Bag/.test(html) && /tag=feellikeyou-20/.test(html) && /earn a commission/.test(html), "links, or their notice, are missing");
+  ok((html.match(/<a /g) || []).length === 2 && (html.match(/rel="sponsored/g) || []).length === 2, "a paid link isn't labelled");
 });
 check("the share screen is private until a link is made", () => {
   const base = { build: (c) => A.shareCopy(shareable, c), onSave() {}, onOff() {}, onSignIn() {}, onCopyText() {}, onClose() {} };

@@ -10,6 +10,7 @@ import { CATALOG, CLOSET_COLORS } from "./data/catalog.js";
 import { OCCASIONS, PLAN_GROUPS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, GARMENT_TYPES, OTHER_TYPES } from "./data/packing-rows.js";
 import { QUICK_PLACES } from "./data/places.js";
 import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
+import { similarProducts, searchWords, searchTitle } from "./engine/similar.js";
 import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor, mergeRows, tripForecast, typicalByCity, weatherByCity, feelOf, conditionsFrom, planAdds } from "./engine/packing.js";
 import { shareCopy, sameCopy } from "./engine/share.js";
 import { productRefFrom, pieceColor, closetMatchesFor, archetypeFor, ownedQuestions, ownershipByRow, searchTypes, garmentFromLink } from "./engine/wardrobe.js";
@@ -1622,7 +1623,8 @@ function ItemSheet({ item, rec, own, options, matches, shopping, onShop, onAnswe
    SHARING A TRIP
    SharedTrip draws the trimmed copy and nothing else. The share screen shows it
    as the preview and the public page shows it for real, so what someone checks
-   before sharing is what their friends get.
+   before sharing is what their friends get. Only the public page passes
+   `onItem`, which makes each item open its shopping view.
 --------------------------------------------------- */
 const monthName = (month) => {
   const [y, m] = String(month || "").split("-").map(Number);
@@ -1630,7 +1632,8 @@ const monthName = (month) => {
 };
 const shareUrl = (token) => `${window.location.origin}/t/${token}`;
 
-function SharedTrip({ trip }) {
+function SharedTrip({ trip, onItem }) {
+  const Row = onItem ? "button" : "div";
   const items = trip.items || [], weather = trip.weather || [], places = trip.places || [];
   const plans = OCCASIONS.filter((o) => (trip.plans || []).includes(o.id)).map((o) => o.label);
   const groups = [...new Set(items.map((i) => i.group))];
@@ -1666,7 +1669,9 @@ function SharedTrip({ trip }) {
           <h2 style={{ fontFamily: F.disp, fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em", margin: "22px 0 6px" }}>{g || "Packing list"}</h2>
           <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
             {items.filter((i) => i.group === g).map((i, n) => (
-              <li key={n} style={{ display: "flex", alignItems: "center", gap: 12, padding: "8px 0", borderTop: `1px solid ${C.line}`, fontFamily: F.sans }}>
+              <li key={n} style={{ borderTop: `1px solid ${C.line}` }}>
+                <Row {...(onItem ? { type: "button", className: "focus-ring", onClick: (e) => onItem(i, e.currentTarget) } : {})}
+                  style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", padding: "8px 0", border: 0, background: "none", color: C.ink, textAlign: "left", fontFamily: F.sans }}>
                 <span aria-hidden="true" style={{ width: 40, height: 48, borderRadius: 10, overflow: "hidden", flexShrink: 0, background: C.wash, display: "grid", placeItems: "center", padding: 4, opacity: i.unused ? 0.45 : 1 }}>
                   {i.kind ? <ProductVisual kind={i.kind} color={C.line} height="100%" radius={0} fit="contain" /> : <Luggage size={18} color={C.soft} />}
                 </span>
@@ -1674,6 +1679,8 @@ function SharedTrip({ trip }) {
                   <span style={{ display: "block", fontSize: 15, fontWeight: 600, lineHeight: 1.3, overflowWrap: "anywhere" }}>{i.label}{i.qty > 1 && <span style={{ color: C.soft, fontWeight: 500 }}> ×{i.qty}</span>}</span>
                   {i.unused && <span style={{ display: "block", fontSize: 12.5, color: C.soft, marginTop: 1 }}>Didn't use it</span>}
                 </span>
+                {onItem && <span style={ROW_ACTION}>Find similar</span>}
+                </Row>
               </li>
             ))}
           </ul>
@@ -1681,6 +1688,75 @@ function SharedTrip({ trip }) {
       ))}
       {items.length === 0 && <p style={{ ...small, margin: "18px 0 0" }}>Nothing on this list yet.</p>}
     </article>
+  );
+}
+
+// Shown beside the links it's about, not only at the foot of the page.
+const SHARED_DISCLOSURE = "These are paid links: FLY may earn a commission if you buy, at no extra cost to you. As an Amazon Associate, FLY earns from qualifying purchases. The person who shared this list earns nothing.";
+const SEARCH_COLOURS = ["Black", "White", "Beige", "Brown", "Blue", "Green", "Red", "Pink"];
+
+// One item from a shared list: similar pieces to shop.
+function SharedItem({ item, products = [], onClose }) {
+  const [colour, setColour] = useState("");
+  const similar = similarProducts(item, products);
+  const words = searchWords(item, colour);
+  const clicked = (store) => fly("outbound", { store, tracked: true, kind: item.kind || "gear", from: "shared" });
+  const note = { fontFamily: F.sans, fontSize: 13, lineHeight: 1.5, color: C.soft };
+  return (
+    <StepSheet title={item.label} onClose={onClose} footer={
+      <>
+        <a className="focus-ring" href={buyLinkFor({ title: searchTitle(item, colour) }).url} target="_blank" rel="sponsored noopener noreferrer" onClick={() => clicked("Amazon")}
+          style={{ ...STEP_BUTTON, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: "10px 14px", textAlign: "center", lineHeight: 1.3, textDecoration: "none" }}>
+          <span>Search Amazon for {words}</span> <ExternalLink size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+        </a>
+        <p style={{ ...note, fontSize: 12, margin: "10px 0 0" }}>{SHARED_DISCLOSURE}</p>
+      </>
+    }>
+      <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: 16 }}>
+        <span aria-hidden="true" style={{ width: 88, height: 106, flexShrink: 0, borderRadius: 14, overflow: "hidden", background: C.wash, display: "grid", placeItems: "center", padding: 8 }}>
+          {item.kind ? <ProductVisual kind={item.kind} color={C.line} height="100%" radius={0} fit="contain" /> : <Luggage size={28} color={C.soft} />}
+        </span>
+        <div style={{ ...note, fontSize: 14 }}>
+          {item.qty > 1 && <div style={{ color: C.ink, fontWeight: 600 }}>{item.qty} on this list</div>}
+          {item.unused && <div style={{ color: C.ink, fontWeight: 600 }}>Packed, but not used on this trip</div>}
+          {item.kind && <div>The picture shows the type of item, not the exact piece.</div>}
+        </div>
+      </div>
+
+      {similar.length > 0 && (
+        <section>
+          <h3 style={STEP_LABEL}>Similar pieces</h3>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: "18px 12px" }}>
+            {similar.map((p) => (
+              <li key={p.id}>
+                <a className="focus-ring" href={buyLinkFor(p).url} target="_blank" rel="sponsored noopener noreferrer" onClick={() => clicked(p.store || "unknown")} style={{ display: "block", color: C.ink, textDecoration: "none", fontFamily: F.sans }}>
+                  <span aria-hidden="true" style={{ display: "block", background: C.wash, borderRadius: 14, overflow: "hidden", padding: 8 }}>
+                    <ProductVisual imageUrl={p.imageUrl} imageFallback={p.imageFallback} color={p.color} height={150} radius={0} fit="contain" />
+                  </span>
+                  <span style={{ display: "block", fontSize: 14, fontWeight: 600, lineHeight: 1.35, marginTop: 8 }}>{p.title}</span>
+                  <span style={{ display: "block", fontSize: 13, color: C.soft, marginTop: 2 }}>{[hasRealPrice(p) && p.price ? `$${p.price}` : "", p.store].filter(Boolean).join(" · ")}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {item.kind && (
+        <section>
+          <h3 id="search-colour" style={STEP_LABEL}>{similar.length > 0 ? "Or search in a colour" : "Search in a colour, if you like"}</h3>
+          <div role="group" aria-labelledby="search-colour" style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {SEARCH_COLOURS.map((c) => {
+              const on = c === colour;
+              return (
+                <button key={c} type="button" className="focus-ring" aria-pressed={on} onClick={() => setColour(on ? "" : c)}
+                  style={{ ...ROW_ACTION, minHeight: 44, background: on ? C.ink : C.canvas, color: on ? C.canvas : C.ink, borderColor: on ? C.ink : C.line }}>{c}</button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </StepSheet>
   );
 }
 
@@ -1777,6 +1853,7 @@ function ShareSheet({ share, build, waiting, signedIn, defaultName = "", onSave,
       )}
       <h3 style={STEP_LABEL}>What people will see</h3>
       <div style={{ border: `1px solid ${C.line}`, borderRadius: 18, padding: 16 }}><SharedTrip trip={copy} /></div>
+      <p style={{ ...small, margin: "14px 0 0" }}>People can tap an item to shop for something similar. FLY may earn from those links.</p>
       <p style={{ ...small, margin: "14px 0 0" }}>
         Always left out: your notes, what you own, your photos, items you typed in, documents, toiletries, underwear and medication.
       </p>
@@ -1796,6 +1873,14 @@ export function SharedTripPage({ token }) {
   }, [token]);
   useEffect(load, [load]);
   const trip = typeof state === "object" ? state : null;
+  // Real products to show beside each item. This page runs without App, so it
+  // loads its own. If that fails, the search still works.
+  const [products, setProducts] = useState([]);
+  useEffect(() => { if (trip) fetchFeedProducts().then(setProducts).catch(() => {}); }, [trip]);
+  const [open, setOpen] = useState(null);
+  const openedFrom = useRef(null);
+  const openItem = (item, row) => { openedFrom.current = row; setOpen(item); }; // Safari doesn't focus a tapped button, so keep the row
+  const closeItem = () => { setOpen(null); openedFrom.current?.focus?.({ preventScroll: true }); };
   useEffect(() => { document.title = trip ? `${trip.title}, a packing list | Feel Like You` : "Shared trip | Feel Like You"; }, [trip]);
   const message = {
     loading: ["Opening the trip…", ""],
@@ -1809,7 +1894,7 @@ export function SharedTripPage({ token }) {
         <div style={{ maxWidth: 560, margin: "0 auto" }}>
           <a href="/" className="focus-ring" aria-label="Feel Like You, home" style={{ display: "inline-block", marginBottom: 24 }}><Logo /></a>
           <main>
-            {trip ? <SharedTrip trip={trip} /> : (
+            {trip ? <SharedTrip trip={trip} onItem={openItem} /> : (
               <div role="status">
                 <h1 style={{ fontFamily: F.disp, fontWeight: 700, fontSize: 28, lineHeight: 1.1, letterSpacing: "-0.02em", margin: "12px 0 8px" }}>{message[0]}</h1>
                 {message[1] && <p style={{ fontFamily: F.sans, fontSize: 15, lineHeight: 1.55, color: C.soft, margin: 0 }}>{message[1]}</p>}
@@ -1824,11 +1909,13 @@ export function SharedTripPage({ token }) {
               <a href="/" className="focus-ring" style={{ ...STEP_BUTTON, display: "grid", placeItems: "center", textDecoration: "none" }}>Plan your own trip</a>
             </section>
           )}
-          <p style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, margin: "24px 0 0" }}>
+          {trip && <p style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.5, color: C.soft, margin: "24px 0 0" }}>FLY may earn a commission from shopping links on this page. <a href="/affiliate-disclosure/" style={{ color: C.soft }}>Learn more</a></p>}
+          <p style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, margin: "12px 0 0" }}>
             <a href="/privacy/" style={{ color: C.soft }}>Privacy</a>{"  ·  "}<a href="/contact/" style={{ color: C.soft }}>Report a problem</a>
           </p>
         </div>
       </div>
+      {open && <SharedItem item={open} products={products} onClose={closeItem} />}
     </div>
   );
 }
