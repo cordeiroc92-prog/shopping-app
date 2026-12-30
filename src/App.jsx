@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useRef, useEffect } from "react";
+import React, { useState, useMemo, useCallback, useRef, useEffect, useId } from "react";
 import { track } from "@vercel/analytics";
 import { supabase, supabaseReady } from "./lib/supabase.js";
 import { fetchCloset, pushClosetDiff, adoptLocalCloset, fetchClosetPublic, pushClosetPublic } from "./lib/closet.js";
@@ -6,10 +6,10 @@ import { fetchTrips, upsertTrip, deleteTrip, adoptLocalTrips } from "./lib/trips
 import { fetchLiked, addLiked, removeLiked, adoptLocalLiked, fetchTaste, pushTaste } from "./lib/taste.js";
 import { newGarmentId, fetchGarments, addGarments, updateGarment, deleteGarment, adoptLocalGarments } from "./lib/garments.js";
 import { CATALOG, CLOSET_COLORS } from "./data/catalog.js";
-import { OCCASIONS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER } from "./data/packing-rows.js";
+import { OCCASIONS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, QUICK_PLACES } from "./data/packing-rows.js";
 import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
-import { occasionSummary, evenSplit, adapterEssentialFor, essentialShows, recommendFor } from "./engine/packing.js";
-import { productRefFrom, pieceColor, closetMatchesFor, ownedCountFor, garmentFromLink } from "./engine/wardrobe.js";
+import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor } from "./engine/packing.js";
+import { productRefFrom, pieceColor, closetMatchesFor, ownedCountFor, archetypeFor, ownedQuestions, garmentFromLink } from "./engine/wardrobe.js";
 import { scoreAgainstBoard, shopMatchesFor } from "./engine/scoring.js";
 import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetween, prettyDate, garmentPhotoSrc, unfurlLink } from "./engine/api.js";
 import {
@@ -72,6 +72,7 @@ const C = {
   canvas:  "#FFFFFF", // card/page canvas
   wash:    "#F6F5F3", // card fill
   muted:   "#8C8880", // caption text
+  soft:    "#6E6A62", // secondary text that has to be read: passes 4.5:1 on canvas and wash
   line:    "#ECEAE6", // hairline borders
   accent:  "#9E3B52", // muted berry — saved / active only
 };
@@ -105,10 +106,10 @@ const TEXT_LINK = {
 };
 
 
-// Demo trip — real coordinates so it pulls live weather, dates set a few weeks
-// out so it lands inside the forecast window rather than seasonal averages.
-const DEMO_START = addDays(toISO(new Date()), 10);
-const DEMO_END = addDays(DEMO_START, 14);
+// A new trip's starting dates: a week, a week from now, so it lands inside the
+// forecast window rather than on last year's weather.
+const DEMO_START = addDays(toISO(new Date()), 7);
+const DEMO_END = addDays(DEMO_START, 7);
 
 const ICONS = { sun: Sun, cloud: Cloud, rain: CloudRain, partly: CloudSun };
 
@@ -406,11 +407,9 @@ const GLOBAL_STYLES = `
     /* The trip body already caps at 820px, so without this the header chips
        would stretch past the packing rows beneath them. */
     .fly-trip-head { max-width: 820px; padding: 0 14px; }
-    /* Landing page: the pitch on the left, the sign-in card parked on the
-       right where it stays in view as the copy scrolls. */
+    /* Landing page: start a trip on the left, what FLY does on the right. */
     .fly-page { max-width: 1040px; }
-    .fly-land { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 56px; align-items: start; }
-    .fly-land-card { position: sticky; top: 40px; }
+    .fly-land { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 72px; align-items: start; }
     .fly-grid-lg { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
     /* Sheets stop being full-bleed phone sheets and become centred panels.
        Centred with top/bottom insets and auto margins rather than a transform,
@@ -476,41 +475,38 @@ function ComingSoon({ icon: Icon, title, description, points = [] }) {
 
 // Debounced place search. Fires ~300ms after typing stops rather than on every
 // keystroke — the API is rate-limited and per-character calls would burn quota.
-function PlaceAutocomplete({ value, onChange, onSelect, placeholder, autoFocus, type = "city", bias = [] }) {
+function PlaceAutocomplete({ onSelect, placeholder, label, autoFocus, type = "city", bias = [] }) {
+  const [value, setValue] = useState("");
   const [results, setResults] = useState([]);
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [status, setStatus] = useState("idle"); // idle | loading | done | error
   const [highlight, setHighlight] = useState(0);
-  const timer = useRef(null);
   const boxRef = useRef(null);
+  const listId = useId();
   // Array identity changes every render; a joined string is stable, which keeps
   // the effect below from re-firing on every parent render.
   const biasKey = bias.join(",");
 
   useEffect(() => {
-    if (timer.current) clearTimeout(timer.current);
-    if (!value || value.trim().length < 2) {
-      setResults([]);
-      setOpen(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    timer.current = setTimeout(async () => {
+    const q = value.trim();
+    setResults([]);
+    if (q.length < 2) { setOpen(false); setStatus("idle"); return; }
+    setStatus("loading");
+    // `stale` drops an answer that arrives after the next letter was typed.
+    let stale = false;
+    const timer = setTimeout(async () => {
       try {
-        const r = await searchPlaces(value, type, biasKey ? biasKey.split(",") : []);
+        const r = await searchPlaces(q, type, biasKey ? biasKey.split(",") : []);
+        if (stale) return;
         setResults(r);
         setOpen(r.length > 0);
         setHighlight(0);
-      } catch (e) {
-        setError("Couldn't search places");
-        setResults([]);
-      } finally {
-        setLoading(false);
+        setStatus("done");
+      } catch {
+        if (!stale) setStatus("error");
       }
     }, 300);
-    return () => timer.current && clearTimeout(timer.current);
+    return () => { stale = true; clearTimeout(timer); };
   }, [value, type, biasKey]);
 
   // close on outside click
@@ -523,9 +519,9 @@ function PlaceAutocomplete({ value, onChange, onSelect, placeholder, autoFocus, 
   }, []);
 
   const choose = (place) => {
-    onSelect(place);
+    setValue("");
     setOpen(false);
-    setResults([]);
+    onSelect(place);
   };
 
   const onKeyDown = (e) => {
@@ -533,54 +529,86 @@ function PlaceAutocomplete({ value, onChange, onSelect, placeholder, autoFocus, 
     if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(h + 1, results.length - 1)); }
     if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((h) => Math.max(h - 1, 0)); }
     if (e.key === "Enter") { e.preventDefault(); choose(results[highlight]); }
-    if (e.key === "Escape") setOpen(false);
+    // Closes the list only. Without stopping here it would close the sheet too.
+    if (e.key === "Escape") { e.stopPropagation(); setOpen(false); }
   };
 
+  const message = status === "error" ? "Couldn't search just now. Check your connection and try again."
+    : status === "done" && results.length === 0 ? `No ${type === "country" ? "country" : "city or town"} found. Check the spelling, or try somewhere nearby.`
+    : null;
+
   return (
-    <div ref={boxRef} style={{ position: "relative", flex: 1 }}>
-      <input
-        className="focus-ring"
-        value={value}
-        autoFocus={autoFocus}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={onKeyDown}
-        onFocus={() => results.length > 0 && setOpen(true)}
-        placeholder={placeholder}
-        style={{ width: "100%", padding: "9px 0", borderRadius: 0, border: "none", borderBottom: `1px solid ${C.ink}`, fontSize: 15, background: "transparent", color: C.ink }}
-      />
-      {loading && (
-        <span style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", fontSize: 10, color: "#8C8880", fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.14em" }}>
-          …
-        </span>
-      )}
-      {error && !loading && (
-        <div style={{ fontSize: 11, color: "#9E3B52", marginTop: 4 }}>{error}</div>
-      )}
+    <div ref={boxRef}>
+      <div style={{ position: "relative" }}>
+        <Search size={18} color={C.soft} aria-hidden="true" style={{ position: "absolute", left: 16, top: 17, pointerEvents: "none" }} />
+        <input
+          className="focus-ring"
+          type="text"
+          role="combobox"
+          aria-label={label || placeholder}
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={open ? `${listId}-${highlight}` : undefined}
+          autoComplete="off"
+          value={value}
+          autoFocus={autoFocus}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={onKeyDown}
+          onFocus={() => results.length > 0 && setOpen(true)}
+          placeholder={placeholder}
+          style={{ width: "100%", height: 52, padding: "0 16px 0 44px", borderRadius: 14, border: `1px solid ${C.line}`, fontFamily: F.sans, fontSize: 16, background: C.wash, color: C.ink }}
+        />
+      </div>
+      <div role="status" style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.soft }}>
+        {message && <div style={{ padding: "8px 2px 0" }}>{message}</div>}
+      </div>
+      {/* In the page flow, not floating: a floating list was cut off by the
+          sheet's scroll area and hid behind the phone keyboard. */}
       {open && results.length > 0 && (
-        <div style={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, background: "#FFFFFF", border: "1px solid #ECEAE6", borderRadius: 0, zIndex: 30, overflow: "hidden" }}>
-          {results.map((p, i) => (
-            <button
-              key={p.id}
-              onClick={() => choose(p)}
-              onMouseEnter={() => setHighlight(i)}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                width: "100%",
-                padding: "9px 12px",
-                background: i === highlight ? "#F6F5F3" : "transparent",
-                border: "none",
-                textAlign: "left",
-                fontSize: 13,
-              }}
-            >
-              <MapPin size={12} color="#8C8880" style={{ flexShrink: 0 }} />
-              <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.label}</span>
-            </button>
-          ))}
+        <div id={listId} role="listbox" style={{ marginTop: 8, background: C.canvas, border: `1px solid ${C.line}`, borderRadius: 14, overflow: "hidden" }}>
+          {results.map((p, i) => {
+            const rest = (p.label || "").startsWith(`${p.name}, `) ? p.label.slice(p.name.length + 2) : p.country;
+            return (
+              <button
+                key={p.id || p.label}
+                id={`${listId}-${i}`}
+                type="button"
+                role="option"
+                aria-selected={i === highlight}
+                onClick={() => choose(p)}
+                onMouseEnter={() => setHighlight(i)}
+                style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", minHeight: 52, padding: "8px 14px", background: i === highlight ? C.wash : C.canvas, border: "none", borderTop: i ? `1px solid ${C.line}` : "none", textAlign: "left", fontFamily: F.sans, color: C.ink }}
+              >
+                <MapPin size={15} color={C.soft} style={{ flexShrink: 0 }} />
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 15, fontWeight: 600 }}>{p.name}</span>
+                  {rest && rest !== p.name && <span style={{ display: "block", fontSize: 12.5, color: C.soft }}>{rest}</span>}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
+    </div>
+  );
+}
+
+// "Where are you going?" plus a few one-tap places. The landing page and the
+// empty Trips tab both start a trip with this, so they can't drift apart.
+function TripStart({ onPick }) {
+  return (
+    <div>
+      <PlaceAutocomplete onSelect={onPick} placeholder="Where are you going?" label="Search a city or town" />
+      <div style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, margin: "16px 0 8px" }}>Or try one of these</div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {QUICK_PLACES.map((p) => (
+          <button key={p.name} type="button" className="focus-ring" onClick={() => onPick(p)}
+            style={{ minHeight: 44, padding: "0 16px", borderRadius: 999, border: `1px solid ${C.line}`, background: C.canvas, color: C.ink, fontFamily: F.sans, fontSize: 14, fontWeight: 600 }}>
+            {p.name}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -592,32 +620,6 @@ function PlaceAutocomplete({ value, onChange, onSelect, placeholder, autoFocus, 
    creating a trip and when editing it afterwards — so it can't drift between
    the two places.
 --------------------------------------------------- */
-// Two dots, not a progress bar: it says "this is short" without implying a
-// long form. Only rendered in guided mode.
-function WizardSteps({ current }) {
-  return (
-    <div style={{ display: "flex", alignItems: "center", marginBottom: 18 }}>
-      {[1, 2].map((n) => (
-        <React.Fragment key={n}>
-          {n === 2 && <span style={{ width: 46, height: 1, background: C.line }} />}
-          <span
-            aria-hidden="true"
-            style={{
-              width: 22, height: 22, borderRadius: "50%", display: "grid", placeItems: "center",
-              fontFamily: F.sans, fontSize: 11, fontWeight: 600,
-              background: n === current ? C.accent : n < current ? C.ink : C.canvas,
-              color: n <= current ? C.canvas : C.muted,
-              border: `1px solid ${n <= current ? "transparent" : C.line}`,
-            }}
-          >
-            {n}
-          </span>
-        </React.Fragment>
-      ))}
-    </div>
-  );
-}
-
 function ContextPicker({ value = [], onChange, columns = 2 }) {
   const toggle = (id) =>
     onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
@@ -649,6 +651,257 @@ function ContextPicker({ value = [], onChange, columns = 2 }) {
         );
       })}
     </div>
+  );
+}
+
+/* ---------------------------------------------------
+   PLANNING A TRIP, IN TWO STEPS
+   1. TripSetup: where, when, and what for.
+   2. OwnedStep: what you already have.
+   Both are full-screen sheets on a phone and centred panels on a desktop. The
+   planner owns all the data; these only show it and report taps.
+--------------------------------------------------- */
+function StepSheet({ title, step, onBack, onClose, children, footer }) {
+  const headingRef = useRef(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    headingRef.current?.focus({ preventScroll: true });
+    const onKey = (e) => { if (e.key === "Escape") closeRef.current(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const round = { width: 44, height: 44, borderRadius: "50%", border: "none", background: C.wash, color: C.ink, display: "grid", placeItems: "center", padding: 0 };
+  return (
+    <div className="fly-sheet" role="dialog" aria-modal="true" aria-label={title} style={{ zIndex: 60, background: C.canvas }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 20px 0" }}>
+        {onBack ? <button type="button" className="focus-ring" onClick={onBack} aria-label="Back" style={round}><ArrowLeft size={18} /></button> : <span style={{ width: 44 }} />}
+        {step && <span style={{ fontFamily: F.sans, fontSize: 13, color: C.soft }}>Step {step} of 2</span>}
+        <button type="button" className="focus-ring" onClick={onClose} aria-label="Close" style={round}><X size={18} /></button>
+      </div>
+      <div style={{ flex: 1, padding: "14px 20px 24px" }}>
+        <h2 ref={headingRef} tabIndex={-1} style={{ outline: "none", fontFamily: F.disp, fontWeight: 700, fontSize: 28, lineHeight: 1.1, letterSpacing: "-0.02em", margin: 0 }}>{title}</h2>
+        {children}
+      </div>
+      <div style={{ position: "sticky", bottom: 0, background: C.canvas, borderTop: `1px solid ${C.line}`, padding: "14px 20px calc(16px + env(safe-area-inset-bottom))" }}>
+        {footer}
+      </div>
+    </div>
+  );
+}
+
+const STEP_LABEL = { fontFamily: F.disp, fontSize: 16, fontWeight: 600, letterSpacing: "-0.01em", margin: "28px 0 10px" };
+const STEP_BUTTON = { width: "100%", minHeight: 50, background: C.ink, color: C.canvas, border: "none", borderRadius: 14, fontFamily: F.sans, fontSize: 15, fontWeight: 600 };
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function TripSetup({ guided, stops, total, startDate, endDate, onStart, onEnd, onAdd, onRemove, onNight, onMove, bias = [], occasions, setOccasions, onNext, onClose }) {
+  const [wholeCountry, setWholeCountry] = useState(false);
+  const assigned = stops.reduce((n, x) => n + x.nights, 0);
+  const small = { width: 40, height: 40, borderRadius: "50%", border: `1px solid ${C.line}`, background: C.canvas, color: C.ink, fontSize: 17, lineHeight: 1, padding: 0 };
+  const dateBox = { flex: 1, minWidth: 0, background: C.wash, border: `1px solid ${C.line}`, borderRadius: 14, padding: "10px 14px" };
+  const dateInput = { width: "100%", minWidth: 0, border: "none", background: "transparent", padding: "3px 0 0", fontSize: 16, fontWeight: 600, color: C.ink };
+  return (
+    <StepSheet
+      title={guided ? "Where and when?" : "Your trip"}
+      step={guided ? 1 : null}
+      onClose={onClose}
+      footer={
+        <button type="button" className="focus-ring" disabled={guided && stops.length === 0} onClick={onNext} style={{ ...STEP_BUTTON, opacity: guided && stops.length === 0 ? 0.4 : 1 }}>
+          {guided ? "Next: what you own" : "Done"}
+        </button>
+      }
+    >
+      <div style={{ marginTop: 18 }}>
+        <PlaceAutocomplete
+          key={wholeCountry ? "country" : "city"}
+          type={wholeCountry ? "country" : "city"}
+          bias={wholeCountry ? [] : bias}
+          autoFocus={wholeCountry}
+          onSelect={(p) => { onAdd(wholeCountry ? { ...p, wholeCountry: true } : p); setWholeCountry(false); }}
+          placeholder={wholeCountry ? "Search a country" : stops.length > 0 ? "Add another city" : "Search a city or town"}
+        />
+        <button type="button" className="focus-ring" onClick={() => setWholeCountry((v) => !v)}
+          style={{ background: "none", border: "none", minHeight: 44, padding: "0 2px", fontFamily: F.sans, fontSize: 13, color: C.soft, textDecoration: "underline", textUnderlineOffset: 3 }}>
+          {wholeCountry ? "Search for a city instead" : "Don't know the city yet? Add a country"}
+        </button>
+      </div>
+
+      {stops.length > 0 && (
+        <>
+          <h3 style={{ ...STEP_LABEL, marginTop: 14 }}>{stops.length > 1 ? "Your stops" : "Your stop"}</h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {stops.map((x, i) => (
+              <div key={`${x.kind}:${x.id}`} style={{ background: C.wash, borderRadius: 14, padding: "8px 8px 8px 16px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontFamily: F.sans, fontSize: 15, fontWeight: 600 }}>{x.label}</div>
+                    <div style={{ fontFamily: F.sans, fontSize: 12.5, color: C.soft }}>
+                      {x.kind === "country" ? "Rough weather for the whole country" : x.country}
+                    </div>
+                  </div>
+                  <button type="button" className="focus-ring" onClick={() => onRemove(x)} aria-label={`Remove ${x.label}`} style={{ width: 44, height: 44, background: "none", border: "none", color: C.soft, display: "grid", placeItems: "center", padding: 0 }}><X size={16} /></button>
+                </div>
+                {stops.length > 1 && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 0 6px" }}>
+                    <button type="button" className="focus-ring" onClick={() => onNight(i, -1)} disabled={x.nights <= 1} aria-label={`One night less in ${x.label}`} style={{ ...small, opacity: x.nights <= 1 ? 0.35 : 1 }}>−</button>
+                    <span style={{ minWidth: 66, textAlign: "center", fontFamily: F.sans, fontSize: 13.5, fontWeight: 600 }}>{plural(x.nights, "night")}</span>
+                    <button type="button" className="focus-ring" onClick={() => onNight(i, 1)} aria-label={`One night more in ${x.label}`} style={small}>+</button>
+                    <span style={{ flex: 1 }} />
+                    {i > 0 && (
+                      <button type="button" className="focus-ring" onClick={() => onMove(i)} aria-label={`Move ${x.label} earlier`}
+                        style={{ background: "none", border: "none", minHeight: 40, padding: "0 10px", fontFamily: F.sans, fontSize: 13, color: C.soft, textDecoration: "underline", textUnderlineOffset: 3 }}>
+                        Move up
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      <h3 style={STEP_LABEL}>Dates</h3>
+      <div style={{ display: "flex", gap: 8 }}>
+        <label style={dateBox}>
+          <span style={{ display: "block", fontFamily: F.sans, fontSize: 12.5, color: C.soft }}>Leave</span>
+          <input className="focus-ring" type="date" value={startDate} onChange={(e) => onStart(e.target.value)} style={dateInput} />
+        </label>
+        <label style={dateBox}>
+          <span style={{ display: "block", fontFamily: F.sans, fontSize: 12.5, color: C.soft }}>Come home</span>
+          <input className="focus-ring" type="date" value={endDate} min={addDays(startDate, 1)} onChange={(e) => onEnd(e.target.value)} style={dateInput} />
+        </label>
+      </div>
+      <p style={{ fontFamily: F.sans, fontSize: 13, color: assigned > total ? C.accent : C.soft, margin: "8px 2px 0" }}>
+        {assigned > total ? `${plural(stops.length, "stop")} won't fit in ${plural(total, "night")}. Add some days, or remove a stop.` : plural(total, "night")}
+      </p>
+
+      <h3 style={STEP_LABEL}>What will you be doing?</h3>
+      <ContextPicker value={occasions} onChange={setOccasions} />
+    </StepSheet>
+  );
+}
+
+// Which exact numbers people have given, by closet type. Kept on this device
+// only: the closet itself (and so the packing list) syncs, and on another
+// device the worst case is being asked once more.
+const OWNED_EXACT_KEY = "fly_owned_exact_v1";
+function loadOwnedExact() {
+  try {
+    const v = JSON.parse(localStorage.getItem(OWNED_EXACT_KEY) || "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch { return {}; }
+}
+
+const OWNED_GROUPS = [
+  { label: "Clothes", has: (t) => ["tops", "knitwear", "dresses", "bottoms", "outerwear"].includes(t.category) },
+  { label: "Beach and sun", has: (t) => t.category === "swimwear" || ["sunglasses", "sun-hat"].includes(t.kind) },
+  { label: "Shoes, bags and extras", has: () => true },
+];
+const PAIR_KINDS = ["sandals", "heeled-sandals", "sneakers", "sunglasses", "earrings"];
+
+function OwnedStep({ rows, wardrobe, garments = [], waiting, failed, onAnswer, onDone, onBack, onClose }) {
+  const [exact, setExact] = useState(loadOwnedExact);
+  const [counting, setCounting] = useState([]); // types where "Not all" was tapped and a number is still due
+  const questions = ownedQuestions(rows, wardrobe, garments, exact);
+
+  // One call per tap, however many types it covers: the closet is saved as a
+  // whole, so separate calls would each overwrite the one before.
+  const answer = (list) => {
+    const next = { ...exact };
+    list.forEach(({ type, qty, short }) => { if (short) next[type.id] = qty; else delete next[type.id]; });
+    setExact(next);
+    try { localStorage.setItem(OWNED_EXACT_KEY, JSON.stringify(next)); } catch {}
+    setCounting((c) => c.filter((id) => !list.some((x) => x.type.id === id && !x.short)));
+    onAnswer(list.map(({ type, qty }) => ({ type, qty })));
+  };
+  const yes = (q) => ({ type: q.type, qty: Math.max(q.have, q.need), short: false });
+
+  let left = questions;
+  const groups = OWNED_GROUPS.map((g) => {
+    const mine = left.filter((q) => g.has(q.type));
+    left = left.filter((q) => !mine.includes(q));
+    return { label: g.label, list: mine };
+  }).filter((g) => g.list.length > 0);
+
+  const seg = (on) => ({ minHeight: 40, padding: "0 13px", border: "none", borderRadius: 9, background: on ? C.ink : "transparent", color: on ? C.canvas : C.soft, fontFamily: F.sans, fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" });
+
+  return (
+    <StepSheet title="What do you already have?" step={onBack ? 2 : null} onBack={onBack} onClose={onClose}
+      footer={<button type="button" className="focus-ring" onClick={onDone} style={STEP_BUTTON}>Show my packing list</button>}
+    >
+      <p style={{ fontFamily: F.sans, fontSize: 15, lineHeight: 1.5, color: C.soft, margin: "10px 0 0" }}>
+        Count only what you'd actually pack. FLY remembers it for your next trip.
+      </p>
+      {waiting && <p role="status" style={{ fontFamily: F.sans, fontSize: 14, color: C.soft, margin: "24px 0 0" }}>Checking the forecast to see what this trip needs…</p>}
+      {!waiting && failed && <p role="status" style={{ fontFamily: F.sans, fontSize: 14, lineHeight: 1.5, color: C.soft, margin: "20px 0 0" }}>We couldn't load the weather, so this only covers the basics. You can answer more later from your packing list.</p>}
+
+      {!waiting && groups.map((g) => {
+        const done = g.list.every((q) => q.status === "yes" || q.status === "photos");
+        return (
+          <section key={g.label} aria-label={g.label}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, margin: "26px 0 4px" }}>
+              <h3 style={{ fontFamily: F.disp, fontSize: 16, fontWeight: 600, letterSpacing: "-0.01em", margin: 0 }}>{g.label}</h3>
+              <button type="button" className="focus-ring" disabled={done} onClick={() => answer(g.list.filter((q) => q.status !== "photos").map(yes))}
+                style={{ minHeight: 40, padding: "0 14px", border: "none", borderRadius: 10, background: C.wash, color: done ? C.soft : C.ink, fontFamily: F.sans, fontSize: 13, fontWeight: 600 }}>
+                {done ? "All set" : "I have all of these"}
+              </button>
+            </div>
+            {g.list.map((q) => {
+              const open = q.need > 1 && (q.status === "short" || counting.includes(q.type.id));
+              const isShort = open || q.status === "short";
+              const pair = PAIR_KINDS.includes(q.type.kind);
+              const ask = q.need > 1
+                ? `Do you have ${q.need}${pair ? " pairs" : ""} you'd pack?`
+                : `Do you have ${pair ? "a pair" : "one"} you'd pack?`;
+              return (
+                <div key={q.type.id} style={{ display: "flex", gap: 12, padding: "14px 0", borderTop: `1px solid ${C.line}` }}>
+                  <div style={{ width: 40, height: 48, borderRadius: 10, overflow: "hidden", flexShrink: 0, background: C.wash, display: "grid", placeItems: "center", padding: 4 }}>
+                    <ProductVisual kind={q.type.kind} color={C.line} height="100%" radius={0} fit="contain" />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <div style={{ flex: 1, minWidth: 0, fontFamily: F.sans }}>
+                        <div style={{ fontSize: 14.5, fontWeight: 600 }}>{q.label}</div>
+                        {q.status !== "photos" && <div style={{ fontSize: 13.5, lineHeight: 1.35, color: C.soft }}>{ask}</div>}
+                        {q.also.length > 0 && <div style={{ fontSize: 12.5, lineHeight: 1.35, color: C.soft, marginTop: 2 }}>Includes {q.also.join(", ").toLowerCase()}</div>}
+                        {q.status === "more" && !open && <div style={{ fontSize: 12.5, color: C.soft, marginTop: 2 }}>Last time: at least {q.have}</div>}
+                      </div>
+                      {q.status === "photos" ? (
+                        <span style={{ fontFamily: F.sans, fontSize: 13, color: C.soft }}>{q.fromPhotos} in your photos</span>
+                      ) : (
+                        <div role="group" aria-label={`${q.label}: ${ask}`} style={{ display: "flex", flexShrink: 0, background: C.wash, borderRadius: 12, padding: 3 }}>
+                          <button type="button" className="focus-ring" aria-pressed={q.status === "yes" && !open} onClick={() => answer([yes(q)])} style={seg(q.status === "yes" && !open)}>Yes</button>
+                          <button type="button" className="focus-ring" aria-pressed={isShort}
+                            onClick={() => (q.need > 1 ? setCounting((c) => (c.includes(q.type.id) ? c : [...c, q.type.id])) : answer([{ type: q.type, qty: 0, short: true }]))}
+                            style={seg(isShort)}>{q.need > 1 ? "Not all" : "No"}</button>
+                        </div>
+                      )}
+                    </div>
+                    {open && (
+                      <div role="group" aria-label={`How many ${q.label} do you have?`} style={{ marginTop: 10 }}>
+                        <div style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, marginBottom: 6 }}>How many do you have?</div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                          {Array.from({ length: q.need }, (_, n) => {
+                            const on = q.status === "short" && q.have === n;
+                            return (
+                              <button key={n} type="button" className="focus-ring" aria-pressed={on} onClick={() => answer([{ type: q.type, qty: n, short: true }])}
+                                style={{ width: 44, height: 44, borderRadius: "50%", border: `1px solid ${on ? C.ink : C.line}`, background: on ? C.ink : C.canvas, color: on ? C.canvas : C.ink, fontFamily: F.sans, fontSize: 14, fontWeight: 600, padding: 0 }}>
+                                {n}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+        );
+      })}
+    </StepSheet>
   );
 }
 
@@ -1065,7 +1318,7 @@ function Stepper({ value, onChange, overridden, label, min = 1 }) {
   );
 }
 
-function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, products = CATALOG, onNewTrip, onAddPhotos, onRemovePhoto, garments = [] }) {
+function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, products = CATALOG, onNewTrip, onAddPhotos, onRemovePhoto, garments = [], startPlace = null, onStartPlaceUsed }) {
   // Everyone starts on a blank canvas. A pre-filled sample trip read as
   // someone else's data — a 14-day Italy itinerary nobody asked for — and made
   // it unclear how to begin your own. The empty state explains the app instead.
@@ -1075,12 +1328,19 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
 
   // A previously saved trip always wins over the first-time sample / empty
   // canvas — that's what "resume where you left off" means. Read once on mount.
-  const saved = useMemo(loadSavedTrip, []);
+  const saved = useMemo(() => (startPlace ? null : loadSavedTrip()), []); // eslint-disable-line
+  // A place chosen on the landing page opens straight into planning that trip.
+  const first = useMemo(() => (startPlace ? addPlace([], [], startPlace, daysBetween(DEMO_START, DEMO_END)) : null), []); // eslint-disable-line
+  useEffect(() => {
+    if (!startPlace) return;
+    markOnboarded();
+    onStartPlaceUsed && onStartPlaceUsed();
+  }, []); // eslint-disable-line
 
-  const [countries, setCountries] = useState(saved?.countries ?? []);
+  const [countries, setCountries] = useState(saved?.countries ?? first?.countries ?? []);
   const [startDate, setStartDate] = useState(saved?.startDate ?? DEMO_START);
   const [endDate, setEndDate] = useState(saved?.endDate ?? DEMO_END);
-  const [legs, setLegs] = useState(saved?.legs ?? []);
+  const [legs, setLegs] = useState(saved?.legs ?? first?.legs ?? []);
   // The "how to plan your trip" banner — only for a genuine first-timer with
   // no saved trip; dismissable.
   const [showGuide, setShowGuide] = useState(false); // the empty state does this job now
@@ -1120,7 +1380,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   const [reviewing, setReviewing] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [showItinerary, setShowItinerary] = useState(false);
+  const [showItinerary, setShowItinerary] = useState(!!startPlace);
   const [showForecast, setShowForecast] = useState(false); // header chip carries the summary
   const [packFilter, setPackFilter] = useState("all"); // all | packed | needed
   // What the trip is FOR. Weather can't tell us there's a nice dinner booked.
@@ -1130,7 +1390,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   // from "Plan a trip" we walk the two questions FLY can't answer on its own —
   // what you'll be doing, and what you already own — and then get out of the
   // way. Opening the same panels later is a single edit, not a wizard.
-  const [guided, setGuided] = useState(false);
+  const [guided, setGuided] = useState(!!startPlace);
   const [showOwned, setShowOwned] = useState(false);
   // wardrobe / setWardrobe now come from App root — the closet is shared across
   // every trip and the profile, not owned by this screen.
@@ -1148,25 +1408,13 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     else setShowOwned(true);
   }, [wardrobe.length]);
 
-  const [countryQuery, setCountryQuery] = useState("");
-  const [showCountryField, setShowCountryField] = useState(false);
-  // Which country's stop field is open, and what's typed in it. Keyed by
-  // country id so each card has its own field — a single shared one made it
-  // ambiguous which country you were adding to.
-  const [openStopFor, setOpenStopFor] = useState(null);
-  const [stopQuery, setStopQuery] = useState("");
   const [weather, setWeather] = useState({});
 
   const tripDays = Math.max(1, daysBetween(startDate, endDate));
 
-  // Countries default to an even split of the trip. Recalculated when the trip
-  // length or the country list changes, unless the user has set nights manually.
+  // Whether someone has moved nights around. Saved with the trip; the split
+  // itself is worked out from the nights (see fitNights).
   const [manualSplit, setManualSplit] = useState(saved?.manualSplit ?? false);
-  useEffect(() => {
-    if (manualSplit || countries.length === 0) return;
-    const split = evenSplit(tripDays, countries.length);
-    setCountries((cs) => cs.map((c, i) => ({ ...c, nights: split[i] })));
-  }, [tripDays, countries.length, manualSplit]);
 
   // Persist the trip whenever anything meaningful changes, so it survives a
   // refresh or a return visit. Kept to the durable fields only — transient UI
@@ -1344,23 +1592,21 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   };
 
   // Step 2 edits the CLOSET, not this trip. `haveQty` is a per-trip override
-  // stored in the trip snapshot, so answering "what do you already own" with it
-  // would be forgotten on the next trip — and "FLY knows what you already own"
-  // is half the product. Writing archetype quantities instead means the answer
-  // persists, which is what lets this panel replace the swipe deck entirely.
-  const setOwnedCount = useCallback((item, n) => {
-    const count = Math.max(0, Math.min(30, n));
-    const archetype =
-      (item.kind && WARDROBE_ARCHETYPES.find((a) => a.kind === item.kind)) ||
-      WARDROBE_ARCHETYPES.find((a) => a.category === item.category);
-    if (!archetype) return;
+  // stored in the trip snapshot, so answering "what do you already have" with
+  // it would be forgotten on the next trip, and "FLY knows what you already
+  // own" is half the product. Takes a list so that several answers are one save.
+  const setOwnedCounts = useCallback((list) => {
     setWardrobe((w) => {
-      if (count === 0) return w.filter((x) => x.id !== archetype.id);
-      if (w.some((x) => x.id === archetype.id)) return w.map((x) => (x.id === archetype.id ? { ...x, qty: count } : x));
-      return [...w, { ...archetype, qty: count }];
+      const answers = new Map(list.map((x) => [x.type.id, x]));
+      const kept = w
+        .filter((x) => !answers.has(x.id) || answers.get(x.id).qty > 0)
+        .map((x) => (answers.has(x.id) ? { ...x, qty: answers.get(x.id).qty } : x));
+      const added = list.filter((x) => x.qty > 0 && !w.some((y) => y.id === x.type.id)).map((x) => ({ ...x.type, qty: x.qty }));
+      return [...kept, ...added];
     });
-    // Drop any stale per-trip override so the packing row follows the closet.
-    setSuggested((list) => list.map((i) => (i.id === item.id ? { ...i, haveQty: undefined } : i)));
+    // Drop any stale per-trip override so the packing rows follow the closet.
+    const ids = new Set(list.map((x) => x.type.id));
+    setSuggested((rows) => rows.map((i) => (i.haveQty != null && ids.has(archetypeFor(i)?.id) ? { ...i, haveQty: undefined } : i)));
   }, [setWardrobe]);
 
   // Garment ids live on the packing row, so they persist with everything else:
@@ -1494,15 +1740,6 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   };
 
   const nonClothingSuggested = visibleSuggested.filter((it) => !it.category);
-  // "N pieces already covered" — what the user says they own that counts
-  // TOWARDS this trip. Capped at what's needed per row, because owning nine
-  // tanks for a trip that wants seven covers seven, not nine.
-  const ownedTotal = clothingSuggested.reduce((n, it) => {
-    const rec = recommendFor(it, conditions, legs, tripDays, occasions);
-    const needed = rec.qty != null ? rec.qty : 1;
-    const have = it.haveQty != null ? it.haveQty : ownedCountFor(it, wardrobe, garments);
-    return n + Math.min(have, needed);
-  }, 0);
   const visibleOther = other.filter((it) => (it.group ? essentialShows(it, conditions, coastalDays, tripDays) : true));
   const essentialItems = visibleOther.filter((i) => i.group);
   const customItems = visibleOther.filter((i) => !i.group);
@@ -1525,77 +1762,40 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     setShowAdd(false);
   };
 
-  const addCountry = (place) => {
-    const name = place.country || place.name;
-    if (!name) { setCountryQuery(""); return; }
-    const existing = countries.find((c) => c.name === name);
-    if (existing) {
-      // Already on the trip — just open its stop field rather than silently
-      // doing nothing.
-      setOpenStopFor(existing.id);
-      setCountryQuery("");
-      return;
-    }
-    const id = `c-${Date.now()}`;
-    setCountries((cs) => [...cs, { id, name, label: name, countryCode: place.countryCode, lat: place.lat, lon: place.lon, nights: 0 }]);
-    setManualSplit(false); // re-split evenly to include the new country
-    setCountryQuery("");
-    setOpenStopFor(id); // prompt for a stop straight away; skippable
-    setStopQuery("");
+  // Every change to the places or dates goes through commitPlan, so nights
+  // always add up to the trip.
+  const stops = planStops(countries, legs);
+  const commitPlan = (plan, manual) => {
+    setCountries(plan.countries);
+    setLegs(plan.legs);
+    setManualSplit(manual);
   };
+  const addStop = (place) => commitPlan(addPlace(countries, legs, place, tripDays), false);
+  const startTripAt = (place) => { addStop(place); markOnboarded(); setGuided(true); setShowItinerary(true); };
+  const dropStop = (stop) => commitPlan(removeStop(countries, legs, stop, tripDays), manualSplit);
+  const shiftNight = (i, dir) => commitPlan(applyNights(countries, legs, moveNight(stops.map((x) => x.nights), i, dir)), true);
+  // Stops are grouped by country, so moving past a stop in another country
+  // moves the whole country.
+  const moveStopUp = (i) => {
+    const a = stops[i - 1], b = stops[i];
+    const swap = (list, isA, isB) => {
+      const out = [...list], x = out.findIndex(isA), y = out.findIndex(isB);
+      [out[x], out[y]] = [out[y], out[x]];
+      return out;
+    };
+    if (a.country === b.country) setLegs((ls) => swap(ls, (l) => l.id === a.id, (l) => l.id === b.id));
+    else setCountries((cs) => swap(cs, (c) => c.name === a.country, (c) => c.name === b.country));
+  };
+  // Clearing a date field reports "", which isn't a date to plan with.
+  const changeDates = (start, end) => {
+    setStartDate(start);
+    setEndDate(end);
+    const nights = Math.max(1, daysBetween(start, end));
+    commitPlan(applyNights(countries, legs, fitNights(stops.map((x) => x.nights), nights)), manualSplit);
+  };
+  const changeStart = (v) => { if (v) changeDates(v, v < endDate ? endDate : addDays(v, tripDays)); };
+  const changeEnd = (v) => { if (v) changeDates(startDate, v > startDate ? v : addDays(startDate, 1)); };
 
-  // Adds a stop to a specific country. The country is known from which card's
-  // field was used, so there's no guessing from the search result.
-  const addStopToCountry = (countryId, place) => {
-    const c = countries.find((x) => x.id === countryId);
-    if (!c) return;
-    setLegs((ls) => [...ls, {
-      id: `leg-${Date.now()}`,
-      city: place.name,
-      label: place.label,
-      country: c.name,
-      lat: place.lat,
-      lon: place.lon,
-      nights: 2,
-      coastal: !!place.coastal,
-    }]);
-    setStopQuery(""); // stay open so they can add another
-  };
-  const removeCountry = (id) => {
-    const c = countries.find((x) => x.id === id);
-    setCountries((cs) => cs.filter((x) => x.id !== id));
-    if (c) setLegs((ls) => ls.filter((l) => l.country !== c.name)); // its stops go too
-    setManualSplit(false);
-  };
-  const setCountryNights = (id, n) => {
-    setManualSplit(true);
-    setCountries((cs) => cs.map((c) => (c.id === id ? { ...c, nights: Math.max(0, n) } : c)));
-  };
-  const moveCountry = (id, dir) => {
-    setCountries((cs) => {
-      const i = cs.findIndex((c) => c.id === id);
-      const j = i + dir;
-      if (i < 0 || j < 0 || j >= cs.length) return cs;
-      const copy = [...cs];
-      [copy[i], copy[j]] = [copy[j], copy[i]];
-      return copy;
-    });
-  };
-
-  const updateLegNights = (id, nights) => setLegs((ls) => ls.map((l) => (l.id === id ? { ...l, nights: Math.max(1, nights) } : l)));
-  const removeLeg = (id) => setLegs((ls) => ls.filter((l) => l.id !== id));
-  const moveLeg = (id, dir) => {
-    setLegs((ls) => {
-      const i = ls.findIndex((l) => l.id === id);
-      const j = i + dir;
-      if (i < 0 || j < 0 || j >= ls.length) return ls;
-      const copy = [...ls];
-      [copy[i], copy[j]] = [copy[j], copy[i]];
-      return copy;
-    });
-  };
-  // A stop knows its country from the API. If that country isn't on the trip
-  // yet, add it — otherwise the stop would be orphaned off the timeline.
   // ISO codes of the trip's countries — cities there rank first when searching.
   const countryBias = useMemo(
     () => countries.map((c) => c.countryCode).filter(Boolean),
@@ -1606,14 +1806,13 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
 
   const tripTitle = countries.length === 0
     ? "Your trip"
+    : stops.length === 1
+    ? stops[0].label // the city, when that's the whole trip
     : countries.length === 1
     ? countries[0].name
     : countries.length === 2
     ? `${countries[0].name} & ${countries[1].name}`
     : `${countries.slice(0, -1).map((c) => c.name).join(", ")} & ${countries[countries.length - 1].name}`;
-
-  const assignedNights = timeline.reduce((s, t) => s + t.nights, 0);
-  const unassigned = tripDays - assignedNights;
 
   // Snapshot the current trip and hand it up to be stored on the "You" tab. We
   // keep both a display layer (title/cities/duration/cover for the trip card)
@@ -1837,28 +2036,16 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
              explain what the other three tabs are for — because with no trip
              saved, the rest of the app looks empty and unexplained. */
           <div style={{ padding: "24px 0 20px" }}>
-            <div style={{ border: `1px solid ${C.line}`, background: C.wash, borderRadius: 16, padding: "52px 28px", textAlign: "center" }}>
-              <div style={{ display: "flex", justifyContent: "center", marginBottom: 18 }}>
-                <Plane size={24} color={C.ink} />
-              </div>
-              <h2 style={{ fontFamily: F.disp, letterSpacing: "-0.02em", lineHeight: 1.05, fontWeight: 700, fontSize: 32, margin: "0 0 10px" }}>
-                Where are you going?
-              </h2>
-              <p style={{ fontFamily: F.sans, fontSize: 15, lineHeight: 1.55, color: C.muted, maxWidth: 430, margin: "0 auto 22px" }}>
-                Add your destination and travel dates. FLY pulls the real forecast for each stop and builds a packing list from the clothes you already own.
-              </p>
-              <button
-                className="focus-ring"
-                // Guided, not just "open the itinerary panel": this is the one
-                // person who has never seen the app, so they get both questions
-                // FLY can't answer on its own. Opening the same panel from the
-                // header chip later stays a plain edit.
-                onClick={() => { setGuided(true); setShowItinerary(true); }}
-                style={{ display: "inline-flex", alignItems: "center", gap: 9, background: C.ink, color: C.canvas, border: "none", borderRadius: 14, padding: "14px 26px", fontFamily: F.sans, fontSize: 14, fontWeight: 600, cursor: "pointer" }}
-              >
-                Plan a new trip <ChevronRight size={16} />
-              </button>
-            </div>
+            <h2 style={{ fontFamily: F.disp, letterSpacing: "-0.02em", lineHeight: 1.05, fontWeight: 700, fontSize: 32, margin: "0 0 10px" }}>
+              Where are you going?
+            </h2>
+            <p style={{ fontFamily: F.sans, fontSize: 15, lineHeight: 1.55, color: C.soft, maxWidth: 430, margin: "0 0 20px" }}>
+              Add a city and your dates. FLY checks the weather there and builds a packing list around the clothes you already own.
+            </p>
+            {/* Guided, not just "open the itinerary panel": this is someone
+                with no trip, so they get both questions FLY can't answer on its
+                own. Opening the panel from the header chip stays a plain edit. */}
+            <div style={{ maxWidth: 460 }}><TripStart onPick={startTripAt} /></div>
 
             {/* Deliberately not buttons. These describe where things live; the
                 bottom nav is how you get there. Styling them as controls would
@@ -2412,290 +2599,42 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
         )}
       </div>
 
-      {/* ---- edit trip modal ---- */}
+      {/* ---- planning, step 1: where, when and what for ---- */}
       {showItinerary && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(33,29,24,0.42)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 20 }} onClick={() => setShowItinerary(false)}>
-          <div onClick={(e) => e.stopPropagation()} style={{ background: "#F6F5F3", borderRadius: 0, padding: 24, width: 480, maxWidth: "100%", maxHeight: "88vh", overflowY: "auto" }}>
-            {guided && <WizardSteps current={1} />}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <h2 style={{ fontFamily: FONT_DISPLAY, letterSpacing: "-0.02em", lineHeight: 1.1, fontSize: 22, fontWeight: 700, margin: 0 }}>
-                {guided ? "Let's make this trip yours." : "Your trip"}
-              </h2>
-              <button className="focus-ring" onClick={() => setShowItinerary(false)} style={{ background: "none", border: "none" }}><X size={18} /></button>
-            </div>
-            <p style={{ fontSize: 13, color: "#8C8880", margin: "0 0 18px", lineHeight: 1.5 }}>
-              Add where you're going and when. Days split evenly across countries — adjust as you like. Add stops within a country for accurate forecasts instead of approximate ones.
-            </p>
-
-            {/* dates */}
-            <div style={{ display: "flex", gap: 10, marginBottom: 20 }}>
-              <div style={{ flex: 1 }}>
-                <label style={{ fontSize: 13, color: "#8C8880", display: "block", marginBottom: 5 }}>Start</label>
-                <input className="focus-ring" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} style={{ width: "100%", padding: "9px 0", borderRadius: 0, border: "none", borderBottom: `1px solid ${C.ink}`, fontSize: 15, background: "transparent", color: C.ink }} />
-              </div>
-              <div style={{ flex: 1 }}>
-                <label style={{ fontSize: 13, color: "#8C8880", display: "block", marginBottom: 5 }}>End</label>
-                <input className="focus-ring" type="date" value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} style={{ width: "100%", padding: "9px 0", borderRadius: 0, border: "none", borderBottom: `1px solid ${C.ink}`, fontSize: 15, background: "transparent", color: C.ink }} />
-              </div>
-            </div>
-
-            {/* countries */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-              <label style={{ fontSize: 13, color: "#8C8880" }}>Countries</label>
-              <span style={{ fontSize: 10.5, fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.22em", color: unassigned === 0 ? "#171512" : unassigned < 0 ? "#9E3B52" : "#8C8880" }}>
-                {tripDays}d total{unassigned !== 0 && ` · ${unassigned > 0 ? `${unassigned} unassigned` : `${Math.abs(unassigned)} over`}`}
-              </span>
-            </div>
-
-            <div style={{ display: "flex", flexDirection: "column", gap: 20, marginBottom: 10 }}>
-              {countries.map((c, ci) => {
-                const stops = legs.filter((l) => l.country === c.name);
-                const stopDays = stops.reduce((s, l) => s + (l.nights || 0), 0);
-                return (
-                  <div key={c.id} style={{ background: "#FFFFFF", border: "1px solid #ECEAE6", borderRadius: 0, padding: "10px 12px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <div style={{ display: "flex", flexDirection: "column", gap: 2, flexShrink: 0 }}>
-                        <button aria-label={`Move ${c.name} earlier`} className="focus-ring" onClick={() => moveCountry(c.id, -1)} disabled={ci === 0} style={{ background: "none", border: "none", padding: 0, lineHeight: 1, color: ci === 0 ? "#ECEAE6" : "#8C8880", fontSize: 10 }}>▲</button>
-                        <button aria-label={`Move ${c.name} later`} className="focus-ring" onClick={() => moveCountry(c.id, 1)} disabled={ci === countries.length - 1} style={{ background: "none", border: "none", padding: 0, lineHeight: 1, color: ci === countries.length - 1 ? "#ECEAE6" : "#8C8880", fontSize: 10 }}>▼</button>
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 15, fontWeight: 500 }}>{c.name}</div>
-                        <div style={{ fontSize: 10.5, color: "#8C8880" }}>
-                          {stops.length > 0 ? `${stops.length} ${stops.length === 1 ? "stop" : "stops"} · ${stopDays}d` : "approximate weather"}
-                        </div>
-                      </div>
-                      {stops.length === 0 && (
-                        <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-                          <button aria-label={`Fewer days in ${c.name}`} className="focus-ring" onClick={() => setCountryNights(c.id, (c.nights || 0) - 1)} style={{ width: 22, height: 22, borderRadius: "50%", border: "1px solid #ECEAE6", background: "transparent", color: "#171512", fontSize: 13, lineHeight: 1.5, padding: 0 }}>−</button>
-                          <span style={{ fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.22em", fontSize: 10.5, minWidth: 34, textAlign: "center" }}>{c.nights || 0}d</span>
-                          <button aria-label={`More days in ${c.name}`} className="focus-ring" onClick={() => setCountryNights(c.id, (c.nights || 0) + 1)} style={{ width: 22, height: 22, borderRadius: "50%", border: "1px solid #ECEAE6", background: "transparent", color: "#171512", fontSize: 13, lineHeight: 1.5, padding: 0 }}>+</button>
-                        </div>
-                      )}
-                      <button aria-label={`Remove ${c.name}`} className="focus-ring" onClick={() => removeCountry(c.id)} style={{ background: "none", border: "none", color: "#9E3B52", flexShrink: 0, padding: 4 }}><X size={14} /></button>
-                    </div>
-
-                    {/* stops nested under their country */}
-                    {stops.length > 0 && (
-                      <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px dashed #ECEAE6", display: "flex", flexDirection: "column", gap: 7 }}>
-                        {stops.map((l, li) => (
-                          <div key={l.id} style={{ display: "flex", alignItems: "center", gap: 8, paddingLeft: 4 }}>
-                            <div style={{ display: "flex", flexDirection: "column", gap: 1, flexShrink: 0 }}>
-                              <button aria-label={`Move ${l.city} earlier`} className="focus-ring" onClick={() => moveLeg(l.id, -1)} disabled={li === 0} style={{ background: "none", border: "none", padding: 0, lineHeight: 1, color: li === 0 ? "#ECEAE6" : "#8C8880", fontSize: 8 }}>▲</button>
-                              <button aria-label={`Move ${l.city} later`} className="focus-ring" onClick={() => moveLeg(l.id, 1)} disabled={li === stops.length - 1} style={{ background: "none", border: "none", padding: 0, lineHeight: 1, color: li === stops.length - 1 ? "#ECEAE6" : "#8C8880", fontSize: 8 }}>▼</button>
-                            </div>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <div style={{ fontSize: 13 }}>{l.city}</div>
-                              {l.coastal && (
-                                <span title="Detected automatically from location" style={{ marginTop: 3, display: "inline-flex", alignItems: "center", gap: 4, background: "#F6F5F3", color: "#8C8880", border: "1px solid #ECEAE6", borderRadius: 0, padding: "1px 8px", fontSize: 10, fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.14em" }}>
-                                  coastal
-                                </span>
-                              )}
-                            </div>
-                            <div style={{ display: "flex", alignItems: "center", gap: 3, flexShrink: 0 }}>
-                              <button aria-label={`Fewer days in ${l.city}`} className="focus-ring" onClick={() => updateLegNights(l.id, l.nights - 1)} style={{ width: 19, height: 19, borderRadius: "50%", border: "1px solid #ECEAE6", background: "transparent", color: "#171512", fontSize: 11, lineHeight: 1, padding: 0 }}>−</button>
-                              <span style={{ fontFamily: FONT_MONO, fontWeight: 600, letterSpacing: "0.22em", fontSize: 10.5, minWidth: 26, textAlign: "center" }}>{l.nights}d</span>
-                              <button aria-label={`More days in ${l.city}`} className="focus-ring" onClick={() => updateLegNights(l.id, l.nights + 1)} style={{ width: 19, height: 19, borderRadius: "50%", border: "1px solid #ECEAE6", background: "transparent", color: "#171512", fontSize: 11, lineHeight: 1, padding: 0 }}>+</button>
-                            </div>
-                            <button aria-label={`Remove ${l.city}`} className="focus-ring" onClick={() => removeLeg(l.id)} style={{ background: "none", border: "none", color: "#9E3B52", flexShrink: 0, padding: 3 }}><X size={12} /></button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* per-country stop field — belongs to THIS country, so
-                        there's no ambiguity about what you're adding to */}
-                    <div style={{ marginTop: stops.length > 0 ? 10 : 10, paddingTop: 10, borderTop: stops.length > 0 ? "none" : "1px dashed #ECEAE6" }}>
-                      {openStopFor === c.id ? (
-                        <div>
-                          <PlaceAutocomplete
-                            value={stopQuery}
-                            onChange={setStopQuery}
-                            onSelect={(p) => addStopToCountry(c.id, p)}
-                            bias={c.countryCode ? [c.countryCode] : countryBias}
-                            autoFocus
-                            placeholder={`Search a city in ${c.name}`}
-                          />
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 7 }}>
-                            <span style={{ fontSize: 10.5, color: "#8C8880" }}>
-                              {stops.length > 0 ? "Add another, or close when done." : "Skip to use approximate weather for the whole country."}
-                            </span>
-                            <button className="focus-ring" onClick={() => { setOpenStopFor(null); setStopQuery(""); }} style={{ background: "none", border: "1px solid #ECEAE6", borderRadius: 0, padding: "3px 11px", fontSize: 11, color: "#8C8880" }}>
-                              {stops.length > 0 ? "Done" : "Skip"}
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <button
-                          className="focus-ring"
-                          onClick={() => { setOpenStopFor(c.id); setStopQuery(""); }}
-                          style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: "1px dashed #ECEAE6", borderRadius: 0, padding: "7px 12px", fontSize: 13, color: "#171512", width: "100%" }}
-                        >
-                          <Plus size={13} />
-                          {stops.length > 0 ? `Add another stop in ${c.name}` : `Add a stop in ${c.name}`}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-              {countries.length === 0 && !showCountryField && (
-                <button
-                  className="focus-ring"
-                  onClick={() => { setShowCountryField(true); setCountryQuery(""); }}
-                  style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: "none", border: "1.5px dashed #ECEAE6", borderRadius: 0, padding: "22px 16px", fontSize: 15, color: "#171512", width: "100%" }}
-                >
-                  <Plus size={16} />
-                  Start planning
-                </button>
-              )}
-            </div>
-
-            {/* add country */}
-            {(countries.length > 0 || showCountryField) && (
-              <div style={{ marginBottom: 20 }}>
-                {showCountryField ? (
-                  <div>
-                    <PlaceAutocomplete
-                      value={countryQuery}
-                      onChange={setCountryQuery}
-                      onSelect={(p) => { addCountry(p); setShowCountryField(false); }}
-                      type="country"
-                      autoFocus
-                      placeholder="Which country?"
-                    />
-                    <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 7 }}>
-                      <button className="focus-ring" onClick={() => { setShowCountryField(false); setCountryQuery(""); }} style={{ background: "none", border: "1px solid #ECEAE6", borderRadius: 0, padding: "3px 11px", fontSize: 11, color: "#8C8880" }}>
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button
-                    className="focus-ring"
-                    onClick={() => { setShowCountryField(true); setCountryQuery(""); }}
-                    style={{ display: "flex", alignItems: "center", gap: 7, background: "none", border: "1px dashed #ECEAE6", borderRadius: 0, padding: "9px 13px", fontSize: 13, color: "#171512", width: "100%" }}
-                  >
-                    <Plus size={14} />
-                    Add another country
-                  </button>
-                )}
-              </div>
-            )}
-
-            <div style={{ marginTop: 18, paddingTop: 14, borderTop: "1px dashed #ECEAE6", fontSize: 11.5, color: "#8C8880" }}>
-              {prettyDate(startDate)} – {prettyDate(endDate)} · {tripDays} {tripDays === 1 ? "day" : "days"}
-              {countries.length > 1 && ` · ${countries.length} countries`}
-            </div>
-
-            {/* The second question FLY can't answer from an itinerary. Asked
-                here because it belongs to planning the trip rather than to a
-                settings screen — and it's the same control as the header's
-                "edit", so the two can't drift apart. */}
-            <div style={{ marginTop: 20, paddingTop: 18, borderTop: `1px solid ${C.line}` }}>
-              <div style={{ fontFamily: F.sans, fontSize: 14, fontWeight: 600, color: C.ink, marginBottom: 3 }}>
-                What will you be doing?
-              </div>
-              <p style={{ fontFamily: F.sans, fontSize: 12.5, color: C.muted, margin: "0 0 12px", lineHeight: 1.45 }}>
-                The forecast covers the weather. This covers your plans.
-              </p>
-              <ContextPicker value={occasions} onChange={setOccasions} />
-            </div>
-
-            {guided ? (
-              <div style={{ marginTop: 20 }}>
-                <button
-                  className="focus-ring"
-                  onClick={() => { setShowItinerary(false); setShowOwned(true); }}
-                  style={{ width: "100%", background: C.accent, color: C.canvas, border: "none", borderRadius: 12, padding: "14px 0", cursor: "pointer", fontFamily: F.sans, fontSize: 14.5, fontWeight: 600 }}
-                >
-                  Continue to my closet
-                </button>
-                <button
-                  className="focus-ring"
-                  onClick={() => { setShowItinerary(false); setGuided(false); }}
-                  style={{ width: "100%", background: "none", border: "none", padding: "12px 0 0", cursor: "pointer", fontFamily: F.sans, fontSize: 13.5, color: C.muted }}
-                >
-                  Skip for now
-                </button>
-              </div>
-            ) : (
-              <button
-                className="focus-ring"
-                onClick={() => setShowItinerary(false)}
-                style={{ width: "100%", marginTop: 20, background: C.ink, color: C.canvas, border: "none", borderRadius: 12, padding: "13px 0", cursor: "pointer", fontFamily: F.sans, fontSize: 14, fontWeight: 600 }}
-              >
-                Done
-              </button>
-            )}
-          </div>
-        </div>
+        <TripSetup
+          guided={guided}
+          stops={stops}
+          total={tripDays}
+          startDate={startDate}
+          endDate={endDate}
+          onStart={changeStart}
+          onEnd={changeEnd}
+          onAdd={addStop}
+          onRemove={dropStop}
+          onNight={shiftNight}
+          onMove={moveStopUp}
+          bias={countryBias}
+          occasions={occasions}
+          setOccasions={setOccasions}
+          onNext={() => { setShowItinerary(false); if (guided) setShowOwned(true); }}
+          onClose={() => { setShowItinerary(false); setGuided(false); }}
+        />
       )}
 
-      {/* STEP 2 — what you already own.
-          Deliberately NOT a new data model: every row is a real packing row and
-          the stepper is the same `haveQty` override the packing list uses.
-          Answering it up front just means the list reads 34/50 the first time
-          you see it instead of 0/50 — which is the half of the product ("FLY
-          knows what you already own") that a new user otherwise never meets. */}
+      {/* ---- planning, step 2: what you already have. Every question comes from
+          a real row on this trip's packing list. ---- */}
       {showOwned && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(33,29,24,0.42)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 20 }} onClick={() => { setShowOwned(false); setGuided(false); }}>
-          <div onClick={(e) => e.stopPropagation()} style={{ background: C.canvas, borderRadius: 16, padding: "22px 22px 18px", width: 480, maxWidth: "100%", maxHeight: "88vh", overflowY: "auto" }}>
-            <WizardSteps current={2} />
-            <h2 style={{ fontFamily: F.disp, fontWeight: 700, fontSize: 23, letterSpacing: "-0.02em", margin: "0 0 4px" }}>
-              What do you already own?
-            </h2>
-            <p style={{ fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.5, color: C.muted, margin: "0 0 14px" }}>
-              This becomes your closet, so FLY remembers it on your next trip too. It only recommends the gaps.
-            </p>
-
-            {clothingSuggested.map((item) => {
-              const rec = recommendFor(item, conditions, legs, tripDays, occasions);
-              const needed = rec.qty != null ? rec.qty : 1;
-              // Photographed garments outrank archetype counts everywhere else,
-              // so a row already covered by real photos is shown as settled
-              // rather than offering a stepper that would be ignored.
-              const fromPhotos = ownedCountFor(item, [], garments);
-              const have = ownedCountFor(item, wardrobe, garments);
-              return (
-                <div key={item.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderTop: `1px solid ${C.line}` }}>
-                  <div style={{ width: 34, height: 42, borderRadius: 8, overflow: "hidden", flexShrink: 0, background: C.wash, display: "grid", placeItems: "center", padding: 3 }}>
-                    <ProductVisual kind={item.kind} color={C.line} height="100%" radius={0} fit="contain" />
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontFamily: F.sans, fontSize: 14.5, fontWeight: 600, color: C.ink }}>{item.label}</div>
-                    <div style={{ fontFamily: F.sans, fontSize: 12, color: C.muted, marginTop: 1 }}>
-                      {needed} needed for this trip
-                    </div>
-                  </div>
-                  {fromPhotos > 0 ? (
-                    <span style={{ fontFamily: F.sans, fontSize: 12, color: C.muted, flexShrink: 0, textAlign: "right" }}>
-                      {fromPhotos} from<br />your photos
-                    </span>
-                  ) : (
-                    <Stepper
-                      value={have}
-                      min={0}
-                      label={`How many ${item.label} you have`}
-                      onChange={(n) => setOwnedCount(item, n)}
-                    />
-                  )}
-                </div>
-              );
-            })}
-
-            <div style={{ marginTop: 14, padding: "12px 14px", background: C.wash, borderRadius: 12, fontFamily: F.sans, fontSize: 13.5, fontWeight: 600, color: C.ink }}>
-              {ownedTotal} {ownedTotal === 1 ? "piece" : "pieces"} already covered
-            </div>
-
-            <button
-              className="focus-ring"
-              onClick={() => { setShowOwned(false); setGuided(false); }}
-              style={{ width: "100%", marginTop: 14, background: C.accent, color: C.canvas, border: "none", borderRadius: 12, padding: "14px 0", cursor: "pointer", fontFamily: F.sans, fontSize: 14.5, fontWeight: 600 }}
-            >
-              See my packing list
-            </button>
-          </div>
-        </div>
+        <OwnedStep
+          rows={clothingSuggested.map((item) => ({ item, need: neededFor(item) }))}
+          wardrobe={wardrobe}
+          garments={garments}
+          waiting={timeline.some((t) => { const w = segWeather(t); return w === undefined || w === "loading"; })}
+          failed={timeline.length > 0 && !conditions}
+          onAnswer={setOwnedCounts}
+          onBack={guided ? () => { setShowOwned(false); setShowItinerary(true); } : null}
+          onDone={() => { setShowOwned(false); setGuided(false); }}
+          onClose={() => { setShowOwned(false); setGuided(false); }}
+        />
       )}
 
       {showCloset && (
@@ -4712,7 +4651,10 @@ function SetNewPassword({ onDone }) {
   );
 }
 
-function Gateway({ onEnter }) {
+function Gateway({ onEnter, startOn = "trip" }) {
+  // Opens on the trip, not on a form: nobody needs an account to find out
+  // whether FLY is any good. "account" is the sign-in card, one tap away.
+  const [view, setView] = useState(startOn); // trip | account
   // Two clear choices, not three text links, and never a heading that says one
   // thing above a button that says another.
   const [tab, setTab] = useState("create");   // create | signin
@@ -4801,39 +4743,53 @@ function Gateway({ onEnter }) {
     <div style={{ fontFamily: FONT_BODY, minHeight: "100%", color: "#171512" }}>
       <style>{GLOBAL_STYLES}</style>
       <div className="fly-page" style={{ background: "#FFFFFF", minHeight: "100dvh", padding: "40px 22px 64px" }}>
-        <Logo />
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <Logo />
+          <button type="button" className="focus-ring" onClick={() => { switchTab("signin"); setView(view === "account" ? "trip" : "account"); }}
+            style={{ flexShrink: 0, minHeight: 44, background: "none", border: "none", padding: "0 2px", fontFamily: F.sans, fontSize: 14, fontWeight: 600, color: C.ink, textDecoration: "underline", textUnderlineOffset: 3 }}>
+            {view === "account" ? "Back" : "Sign in"}
+          </button>
+        </div>
 
+        {view === "trip" && (
         <div className="fly-land">
-        <div className="fly-land-copy">
-        <div style={{ marginTop: 56, maxWidth: 560 }}>
-          <span style={{ fontFamily: FONT_MONO, fontWeight: 600, fontSize: 10.5, letterSpacing: "0.22em", textTransform: "uppercase", color: "#9E3B52" }}>style that's actually yours</span>
-          <h1 style={{ fontFamily: FONT_DISPLAY, letterSpacing: "-0.02em", fontSize: 32, lineHeight: 1.05, fontWeight: 700, margin: "10px 0 16px" }}>
-            Pack for the weather, starting with what you own.
-          </h1>
-          <p style={{ fontSize: 15, lineHeight: 1.55, color: "#8C8880", margin: 0 }}>
-            Tell FLY where you're going. It checks the forecast, looks through your closet, and shows you what to pack and what's missing before you go.
-          </p>
+          <div style={{ marginTop: 40 }}>
+            <h1 style={{ fontFamily: F.disp, letterSpacing: "-0.02em", fontSize: 36, lineHeight: 1.05, fontWeight: 700, margin: "0 0 14px", maxWidth: 520 }}>
+              Pack for the weather, starting with what you own.
+            </h1>
+            <p style={{ fontFamily: F.sans, fontSize: 16, lineHeight: 1.55, color: C.soft, margin: "0 0 24px", maxWidth: 520 }}>
+              Tell FLY where you're going. It checks the forecast, looks through your closet, and shows you what to pack and what's missing before you go.
+            </p>
+            <div style={{ maxWidth: 520 }}>
+              <TripStart onPick={(place) => onEnter("", place)} />
+              <p style={{ fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.5, color: C.soft, margin: "18px 0 0" }}>
+                No account needed to plan a trip.{" "}
+                <button type="button" className="focus-ring" onClick={() => onEnter("")}
+                  style={{ background: "none", border: "none", padding: "4px 0", fontFamily: F.sans, fontSize: 13.5, color: C.ink, textDecoration: "underline", textUnderlineOffset: 3 }}>
+                  Browse without an account
+                </button>
+              </p>
+            </div>
+          </div>
+          <ul style={{ listStyle: "none", padding: 0, margin: "44px 0 0", display: "flex", flexDirection: "column", gap: 22 }}>
+            {GATEWAY_FEATURES.map((f) => {
+              const Icon = f.icon;
+              return (
+                <li key={f.title} style={{ display: "flex", gap: 14 }}>
+                  <span style={{ width: 40, height: 40, borderRadius: 12, background: C.wash, display: "grid", placeItems: "center", flexShrink: 0 }}><Icon size={18} color={C.ink} /></span>
+                  <span>
+                    <span style={{ display: "block", fontFamily: F.disp, fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em", lineHeight: 1.2, marginBottom: 4 }}>{f.title}</span>
+                    <span style={{ display: "block", fontFamily: F.sans, fontSize: 14, lineHeight: 1.5, color: C.soft }}>{f.body}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
         </div>
+        )}
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginTop: 40 }}>
-          {GATEWAY_FEATURES.map((f) => {
-            const Icon = f.icon;
-            return (
-              <div key={f.title} style={{ background: "#F6F5F3", border: "1px solid #ECEAE6", borderRadius: 0, padding: "18px 18px 20px" }}>
-                <div style={{ width: 34, height: 34, borderRadius: 0, background: "#171512", display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
-                  <Icon size={16} color="#FFFFFF" />
-                </div>
-                <div style={{ fontFamily: FONT_DISPLAY, letterSpacing: "-0.01em", lineHeight: 1.2, fontSize: 17, fontWeight: 600, marginBottom: 5 }}>{f.title}</div>
-                <p style={{ fontSize: 13, lineHeight: 1.5, color: "#8C8880", margin: 0 }}>{f.body}</p>
-              </div>
-            );
-          })}
-        </div>
-
-        </div>{/* /fly-land-copy */}
-
-        <div className="fly-land-card">
-        <div style={{ marginTop: 44, background: "#171512", borderRadius: 0, padding: "30px 30px 26px", maxWidth: 460 }}>
+        {view === "account" && (
+        <div style={{ margin: "40px auto 0", background: C.ink, borderRadius: 18, padding: "26px 24px 24px", maxWidth: 460 }}>
           {/* Two tabs, so which action you're taking is never ambiguous. */}
           <div style={{ display: "flex", gap: 4, background: "rgba(255,255,255,.08)", borderRadius: 12, padding: 4, marginBottom: 18 }}>
             {[{ id: "create", label: "Create account" }, { id: "signin", label: "Sign in" }].map((t) => (
@@ -4927,14 +4883,13 @@ function Gateway({ onEnter }) {
 
           {allowSkip && (
             <button className="focus-ring" type="button"
-              onClick={() => { fly("entered", { how: "guest" }); onEnter(""); }}
+              onClick={() => onEnter("")}
               style={{ marginTop: 20, width: "100%", background: "none", border: `1px solid ${C.muted}`, borderRadius: 10, padding: "12px 0", fontFamily: F.sans, fontSize: 13, color: "#ECEAE6", cursor: "pointer" }}>
               Browse without an account →
             </button>
           )}
         </div>
-        </div>{/* /fly-land-card */}
-        </div>{/* /fly-land */}
+        )}
 
         <div style={{ marginTop: 34, paddingTop: 20, borderTop: "1px solid #ECEAE6", display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
           <a href="/about/" style={{ fontSize: 13, color: "#8C8880" }}>About</a>
@@ -5112,8 +5067,12 @@ export default function App() {
   const userEmail = signedInEmail ?? guestPref;
 
   // Sending a guest back to the landing page is how they reach sign-in.
+  // Where the landing page opens. Someone who tapped "Sign in" inside the app
+  // should get the form, not the pitch.
+  const [gatewayView, setGatewayView] = useState("trip");
   const handleShowSignIn = useCallback(() => {
     try { localStorage.removeItem("fly_email"); } catch {}
+    setGatewayView("account");
     setGuestPref(null);
   }, []);
 
@@ -5132,6 +5091,7 @@ export default function App() {
       localStorage.removeItem(TRIP_STORE_KEY); // the in-progress trip too
       localStorage.removeItem(TASTE_STORE_KEY);
       localStorage.removeItem(GARMENTS_STORE_KEY);
+      localStorage.removeItem(OWNED_EXACT_KEY);
     } catch {}
     setLiked([]);
     setWatchlist([]);
@@ -5607,19 +5567,28 @@ export default function App() {
   // profile can only ever show one trip. Clearing the in-progress blob and
   // remounting gives the planner a null savedTripId, which makes the next save
   // create a new trip instead of overwriting.
-  const handleNewTrip = useCallback(() => {
+  // Returns false if the person chose to keep the trip they're planning.
+  const clearCurrentTrip = useCallback(() => {
     try {
       const raw = localStorage.getItem(TRIP_STORE_KEY);
       const cur = raw ? JSON.parse(raw) : null;
       // Only nag when there's genuine unsaved work to lose.
       const unsaved = cur && !cur.savedTripId && Array.isArray(cur.legs) && cur.legs.length > 0;
-      if (unsaved && !window.confirm("Start a new trip? The one you're planning hasn't been saved.")) return;
+      if (unsaved && !window.confirm("Start a new trip? The one you're planning hasn't been saved.")) return false;
       localStorage.removeItem(TRIP_STORE_KEY);
     } catch {}
+    return true;
+  }, []);
+
+  const handleNewTrip = useCallback(() => {
+    if (!clearCurrentTrip()) return;
     setOpenTrip(null);
     setPlannerKey((k) => k + 1);
     setTab("trips");
-  }, []);
+  }, [clearCurrentTrip]);
+
+  // A place picked on the landing page. The planner reads it once, as it mounts.
+  const [startPlace, setStartPlace] = useState(null);
 
   const handleOpenSavedTrip = useCallback((snap) => {
     try {
@@ -5647,8 +5616,13 @@ export default function App() {
   if (userEmail === null) {
     return (
       <Gateway
-        onEnter={(email) => {
+        startOn={gatewayView}
+        onEnter={(email, place) => {
+          if (place && !clearCurrentTrip()) return;
+          fly("entered", { how: "guest" });
           try { localStorage.setItem("fly_email", email); } catch {}
+          if (place) { setStartPlace(place); setTab("trips"); }
+          setGatewayView("trip");
           setGuestPref(email);
         }}
       />
@@ -5759,7 +5733,7 @@ export default function App() {
         />
       ) : tab === "trips" ? (
         // Trip planning, itinerary and the packing list all live here.
-        <TripPlannerScreen key={plannerKey} pins={pins} wardrobe={wardrobe} setWardrobe={saveWardrobe} onSaveTrip={handleSaveTrip} onFindIt={handleFindIt} products={allProducts} onNewTrip={handleNewTrip} onAddPhotos={handleAddPiecePhotos} onRemovePhoto={handleRemovePiecePhoto} garments={garments} />
+        <TripPlannerScreen key={plannerKey} pins={pins} wardrobe={wardrobe} setWardrobe={saveWardrobe} onSaveTrip={handleSaveTrip} onFindIt={handleFindIt} products={allProducts} onNewTrip={handleNewTrip} onAddPhotos={handleAddPiecePhotos} onRemovePhoto={handleRemovePiecePhoto} garments={garments} startPlace={startPlace} onStartPlaceUsed={() => setStartPlace(null)} />
       ) : tab === "closet" ? (
         <ClosetScreen
           garments={garments}

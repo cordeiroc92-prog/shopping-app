@@ -253,3 +253,12 @@ export const WARDROBE_ARCHETYPES = [
 // Order categories consistently wherever the closet is listed, so the same
 // piece always lives in the same place.
 export const CLOSET_CATEGORY_ORDER = ["tops", "knitwear", "outerwear", "bottoms", "dresses", "shoes", "swimwear", "accessories", "bags"];
+
+// One-tap starting points for someone who hasn't typed anything yet. Same shape
+// as a places search result, with real coordinates, so they behave identically.
+export const QUICK_PLACES = [
+  { name: "Cancún", country: "Mexico", countryCode: "mx", lat: 21.1527467, lon: -86.8425761, label: "Cancún, Mexico", coastal: true },
+  { name: "Lisbon", country: "Portugal", countryCode: "pt", lat: 38.7077507, lon: -9.1365919, label: "Lisbon, Portugal", coastal: true },
+  { name: "Vienna", country: "Austria", countryCode: "at", lat: 48.2083537, lon: 16.3725042, label: "Vienna, Austria", coastal: false },
+  { name: "Funchal", country: "Portugal", countryCode: "pt", lat: 32.6496497, lon: -16.9086783, label: "Funchal, Portugal", coastal: true },
+];

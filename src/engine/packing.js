@@ -19,6 +19,93 @@ export function evenSplit(total, count) {
   return Array.from({ length: count }, (_, i) => base + (i < extra ? 1 : 0));
 }
 
+/* ---------------------------------------------------
+   TRIP PLAN: stops and nights
+   A trip is stored as countries plus the stops ("legs") inside them. People
+   think of it as one list of places, so these functions present it that way and
+   write it back. A country with no stops is one approximate block.
+
+   The rule they all keep: nights add up to the trip. They can only exceed it
+   when there are more stops than nights, because a stop is at least one night.
+--------------------------------------------------- */
+
+// The flat list, in travel order: countries in order, each one's stops inside.
+export function planStops(countries, legs) {
+  return countries.flatMap((c) => {
+    const stops = legs.filter((l) => l.country === c.name);
+    if (stops.length === 0) return [{ kind: "country", id: c.id, label: c.name, country: c.name, nights: c.nights || 0 }];
+    return stops.map((l) => ({ kind: "leg", id: l.id, label: l.city, country: c.name, nights: l.nights || 0 }));
+  });
+}
+
+// Fits a list of nights to a new total. An even split stays even; one that
+// someone adjusted keeps its shape, and the last stops absorb the difference.
+export function fitNights(nights, total) {
+  if (nights.length === 0) return [];
+  const sum = nights.reduce((a, b) => a + b, 0);
+  const wasEven = evenSplit(sum, nights.length).every((n, i) => n === nights[i]);
+  if (wasEven) return evenSplit(total, nights.length).map((n) => Math.max(1, n));
+  const out = nights.map((n) => Math.max(1, n));
+  let diff = total - out.reduce((a, b) => a + b, 0);
+  if (diff > 0) out[out.length - 1] += diff;
+  for (let i = out.length - 1; i >= 0 && diff < 0; i--) {
+    const take = Math.min(out[i] - 1, -diff);
+    out[i] -= take;
+    diff += take;
+  }
+  return out;
+}
+
+// Moves one night between a stop and its neighbour, so the total can't drift.
+export function moveNight(nights, i, dir) {
+  const j = i === nights.length - 1 ? i - 1 : i + 1;
+  if (j < 0 || nights[i] + dir < 1 || nights[j] - dir < 1) return nights;
+  const out = [...nights];
+  out[i] += dir;
+  out[j] -= dir;
+  return out;
+}
+
+// Writes a nights list (same order as planStops) back onto countries and legs.
+export function applyNights(countries, legs, nights) {
+  const byKey = new Map(planStops(countries, legs).map((s, i) => [`${s.kind}:${s.id}`, nights[i]]));
+  const nextLegs = legs.map((l) => (byKey.has(`leg:${l.id}`) ? { ...l, nights: byKey.get(`leg:${l.id}`) } : l));
+  const nextCountries = countries.map((c) => ({
+    ...c,
+    nights: byKey.has(`country:${c.id}`)
+      ? byKey.get(`country:${c.id}`)
+      : nextLegs.filter((l) => l.country === c.name).reduce((n, l) => n + l.nights, 0),
+  }));
+  return { countries: nextCountries, legs: nextLegs };
+}
+
+// Adds a searched place and splits the nights evenly again. Picking a city
+// brings its country along; picking a country adds an approximate block.
+export function addPlace(countries, legs, place, total, stamp = Date.now()) {
+  const name = place.country || place.name;
+  if (!name) return { countries, legs };
+  const known = countries.some((c) => c.name === name);
+  if (place.wholeCountry && known) return { countries, legs };
+  const cs = known ? countries : [...countries, {
+    id: `c-${stamp}`, name, label: name, countryCode: place.countryCode, lat: place.lat, lon: place.lon, nights: 0,
+  }];
+  const ls = place.wholeCountry ? legs : [...legs, {
+    id: `leg-${stamp}`, city: place.name, label: place.label || place.name, country: name,
+    lat: place.lat, lon: place.lon, nights: 0, coastal: !!place.coastal,
+  }];
+  const count = planStops(cs, ls).length;
+  return applyNights(cs, ls, evenSplit(total, count).map((n) => Math.max(1, n)));
+}
+
+// Removes a stop. A country goes with its last stop, rather than staying behind
+// as an approximate block nobody asked for.
+export function removeStop(countries, legs, stop, total) {
+  const ls = stop.kind === "leg" ? legs.filter((l) => l.id !== stop.id) : legs;
+  const cs = countries.filter((c) =>
+    stop.kind === "country" ? c.id !== stop.id : c.name !== stop.country || ls.some((l) => l.country === c.name));
+  return applyNights(cs, ls, fitNights(planStops(cs, ls).map((s) => s.nights), total));
+}
+
 // Adapter recommendation by destination. Rather than a 200-row plug table, we
 // bucket destinations into the handful of adapter "families" a traveller
 // actually shops for. A European (Type C) adapter physically fits the recessed

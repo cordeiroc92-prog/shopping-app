@@ -1,5 +1,6 @@
 import { CLOSET_COLORS } from "../data/catalog.js";
 import { withoutAmazonTag } from "./affiliate.js";
+import { WARDROBE_ARCHETYPES } from "../data/packing-rows.js";
 
 // A closet piece is an archetype ("Jeans") by default, but it can optionally be
 // linked to a real product so the closet shows an actual photo and a buy link
@@ -87,4 +88,45 @@ export function ownedCountFor(item, wardrobe, garments = []) {
   const realPieces = garments.filter(matchesItem).length;
   if (realPieces > 0) return realPieces;
   return closetMatchesFor(item, wardrobe).reduce((n, w) => n + (w.qty || 0), 0);
+}
+
+// The closet type a packing row is answered with.
+export function archetypeFor(item) {
+  return (item.kind && WARDROBE_ARCHETYPES.find((a) => a.kind === item.kind)) ||
+    WARDROBE_ARCHETYPES.find((a) => a.category === item.category) || null;
+}
+
+/* What to ask in "What do you already have?", one entry per closet type.
+
+   Rows that share a type (sandals and flip-flops) become one question for the
+   combined number, because one answer covers both.
+
+   A stored quantity means "at least this many": it came from tapping Yes, or
+   from an older count. `exact` holds the types where someone gave a number that
+   fell short, so FLY knows the gap is real. An exact entry only counts while it
+   still matches the closet; if the closet changed elsewhere, it's stale.
+
+   status: photos  enough evidence already, nothing to ask
+           yes     has enough
+           short   told us an exact number, and it isn't enough
+           more    had at least `have` before; this trip needs more
+           ask     never answered */
+export function ownedQuestions(rows, wardrobe, garments = [], exact = {}) {
+  const byType = new Map();
+  for (const { item, need } of rows) {
+    const type = archetypeFor(item);
+    if (!type) continue;
+    const q = byType.get(type.id);
+    if (q) { q.need += need; q.also.push(item.label); }
+    else byType.set(type.id, { type, item, label: item.label, need, also: [] });
+  }
+  return [...byType.values()].map((q) => {
+    const fromPhotos = ownedCountFor(q.item, [], garments);
+    const have = (wardrobe.find((w) => w.id === q.type.id) || {}).qty || 0;
+    const status = fromPhotos > 0 ? "photos"
+      : have >= q.need ? "yes"
+      : exact[q.type.id] === have ? "short"
+      : have > 0 ? "more" : "ask";
+    return { ...q, have, fromPhotos, status };
+  });
 }

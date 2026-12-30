@@ -728,14 +728,89 @@ check("feed photos are in a definite box, not sized by their own ratio", () => {
   ok(/position:absolute/.test(html), "photos need an absolutely positioned box or they overflow");
 });
 
-check("the empty-state CTA enters guided trip setup", () => {
-  // It called setShowItinerary(true) directly at first, so `guided` stayed
-  // false and the brand-new user — the only person the two-step setup exists
-  // for — never saw it. Nothing looked broken.
-  const m = source.match(/onClick=\{\(\) => \{ setGuided\(true\); setShowItinerary\(true\); \}\}/g) || [];
-  ok(m.length >= 1, "the first-run CTA no longer turns on guided mode");
-  ok(/setGuided\(true\);\s*\n\s*setShowItinerary\(true\);/.test(source) || m.length >= 1,
-    "startFreshTrip no longer turns on guided mode");
+check("starting a trip enters guided setup, from either place", () => {
+  // The first-run button once opened the itinerary with `guided` still false,
+  // so the brand-new user — the only person the two-step setup exists for —
+  // never saw it. Nothing looked broken.
+  ok(/const startTripAt = \(place\) => \{[^}]*setGuided\(true\); setShowItinerary\(true\);/.test(source), "the empty Trips tab");
+  ok(/<TripStart onPick=\{startTripAt\} \/>/.test(source), "the empty Trips tab no longer starts a trip");
+  const html = render(A.TripPlannerScreen, { pins: [], wardrobe: [], setWardrobe() {}, garments: [], startPlace: A.QUICK_PLACES[0] });
+  ok(/Step 1 of 2/.test(html) && /Canc\u00fan/.test(html), "a place from the landing page doesn't open step 1");
+  ok(/setGuided\(true\);\s*\n\s*setShowItinerary\(true\);/.test(source), "startFreshTrip no longer turns on guided mode");
+});
+
+check("the landing page opens on a trip, with sign-in one tap away", () => {
+  const trip = render(A.Gateway, { onEnter() {} });
+  ok(/Where are you going\?/.test(trip), "no place search");
+  ok(!/type="password"/.test(trip), "the account form is back in the way");
+  ok(/>Sign in</.test(trip), "no way to sign in");
+  ok(/type="password"/.test(render(A.Gateway, { onEnter() {}, startOn: "account" })), "the account form is gone");
+});
+
+group("Planning a trip");
+
+const place = (name, country, extra = {}) => ({ name, country, countryCode: "xx", lat: 1, lon: 2, label: `${name}, ${country}`, ...extra });
+const nightsOf = (p) => A.planStops(p.countries, p.legs).map((x) => x.nights);
+
+check("nights always add up to the trip", () => {
+  let p = A.addPlace([], [], place("Lisbon", "Portugal"), 7, 1);
+  eq(nightsOf(p), [7], "the first stop gets every night");
+  p = A.addPlace(p.countries, p.legs, place("Rome", "Italy"), 7, 2);
+  p = A.addPlace(p.countries, p.legs, place("Porto", "Portugal"), 7, 3);
+  eq(A.planStops(p.countries, p.legs).map((x) => x.label), ["Lisbon", "Porto", "Rome"], "stops group by country");
+  eq(nightsOf(p), [3, 2, 2], "adding re-splits evenly");
+  const n = A.moveNight(nightsOf(p), 0, 1);
+  eq(n, [4, 1, 2], "a night moves to a neighbour");
+  eq(A.moveNight(n, 0, 1), [4, 1, 2], "a stop can't drop below one night");
+  eq(A.moveNight([7], 0, 1), [7], "one stop has nowhere to take a night from");
+  p = A.applyNights(p.countries, p.legs, n);
+  eq(p.countries.map((c) => c.nights), [5, 2], "country nights follow their stops");
+  p = A.removeStop(p.countries, p.legs, { kind: "leg", id: "leg-2", country: "Italy" }, 7);
+  eq(p.countries.map((c) => c.name), ["Portugal"], "a country leaves with its last stop");
+  eq(nightsOf(p).reduce((a, b) => a + b), 7, "removing hands the nights back");
+});
+
+check("changing dates keeps a split someone adjusted", () => {
+  eq(A.fitNights([4, 3], 10), [5, 5], "an even split stays even");
+  eq(A.fitNights([5, 2], 10), [5, 5], "extra nights go to the last stop");
+  eq(A.fitNights([5, 2], 4), [3, 1], "lost nights come off the end, never below one");
+  eq(A.fitNights([1, 1, 1], 2), [1, 1, 1], "more stops than nights still gives each one");
+});
+
+check("a country with no city is one approximate block", () => {
+  let p = A.addPlace([], [], place("Japan", "Japan", { wholeCountry: true }), 6, 1);
+  eq(p.legs.length, 0); eq(nightsOf(p), [6]);
+  p = A.addPlace(p.countries, p.legs, place("Kyoto", "Japan"), 6, 2);
+  eq(A.planStops(p.countries, p.legs).map((x) => [x.kind, x.nights]), [["leg", 6]], "naming a city replaces the block");
+});
+
+const rowOf = (id) => A.STARTER_SUGGESTED.find((x) => x.id === id);
+const askAbout = (rows, wardrobe, garments, exact) => A.ownedQuestions(rows.map(([id, need]) => ({ item: rowOf(id), need })), wardrobe, garments, exact);
+
+check("every clothing row's answer lands on a closet type that counts for it", () => {
+  for (const item of A.STARTER_SUGGESTED.filter((x) => x.category)) {
+    eq(A.ownedCountFor(item, [{ ...A.archetypeFor(item), qty: 3 }]), 3, item.label);
+  }
+});
+
+check("Yes means at least this many, so a longer trip asks again", () => {
+  const owned = [{ ...tankArch, qty: 4 }];
+  const status = (need, w, exact) => askAbout([["s1", need]], w, [], exact)[0].status;
+  eq(status(4, []), "ask"); eq(status(4, owned), "yes"); eq(status(2, owned), "yes");
+  eq(status(6, owned), "more", "4 or more isn't proof of a gap at 6");
+  eq(status(6, owned, { [tankArch.id]: 4 }), "short", "exactly 4 is");
+  eq(status(4, [], { [tankArch.id]: 0 }), "short", "none is an answer too");
+  eq(status(6, owned, { [tankArch.id]: 2 }), "more", "an exact number the closet no longer matches is stale");
+});
+
+check("rows that share a closet type are asked about once", () => {
+  const q = askAbout([["s19", 1], ["o-shoes2", 1]], []);
+  eq(q.length, 1); eq(q[0].need, 2);
+});
+
+check("photos settle a question", () => {
+  const q = askAbout([["s1", 4]], [], [{ id: "g1", kind: "tank", category: "tops", climate: "warm" }]);
+  eq(q[0].status, "photos"); eq(q[0].fromPhotos, 1);
 });
 
 check("the four tabs are intact", () => {
