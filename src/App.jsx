@@ -6,10 +6,12 @@ import { fetchTrips, upsertTrip, deleteTrip, adoptLocalTrips } from "./lib/trips
 import { fetchLiked, addLiked, removeLiked, adoptLocalLiked, fetchTaste, pushTaste } from "./lib/taste.js";
 import { newGarmentId, fetchGarments, addGarments, updateGarment, deleteGarment, adoptLocalGarments } from "./lib/garments.js";
 import { CATALOG, CLOSET_COLORS } from "./data/catalog.js";
-import { OCCASIONS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, GARMENT_TYPES, OTHER_TYPES, QUICK_PLACES } from "./data/packing-rows.js";
+import { OCCASIONS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, GARMENT_TYPES, OTHER_TYPES } from "./data/packing-rows.js";
+import { QUICK_PLACES } from "./data/places.js";
 import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
 import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor } from "./engine/packing.js";
 import { productRefFrom, pieceColor, closetMatchesFor, ownedCountFor, archetypeFor, ownedQuestions, searchTypes, garmentFromLink } from "./engine/wardrobe.js";
+import { matchPlaces, mergePlaces } from "./engine/places.js";
 import { scoreAgainstBoard, shopMatchesFor } from "./engine/scoring.js";
 import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetween, prettyDate, localToday, monthPage, shiftMonth, pickTripDay, garmentPhotoSrc, unfurlLink } from "./engine/api.js";
 import {
@@ -494,18 +496,23 @@ function PlaceAutocomplete({ onSelect, placeholder, label, autoFocus, type = "ci
 
   useEffect(() => {
     const q = value.trim();
-    setResults([]);
-    if (q.length < 2) { setOpen(false); setStatus("idle"); return; }
+    const near = biasKey ? biasKey.split(",") : [];
+    // Popular places need no request, so they show at once and stay on top. The
+    // service's answers are added underneath, never under a finger mid-tap.
+    const popular = type === "city" ? matchPlaces(q, near) : [];
+    setResults(popular);
+    setOpen(popular.length > 0);
+    setHighlight(0);
+    if (q.length < 2) { setStatus("idle"); return; }
     setStatus("loading");
     // `stale` drops an answer that arrives after the next letter was typed.
     let stale = false;
     const timer = setTimeout(async () => {
       try {
-        const r = await searchPlaces(q, type, biasKey ? biasKey.split(",") : []);
+        const r = mergePlaces(q, popular, await searchPlaces(q, type, near));
         if (stale) return;
         setResults(r);
         setOpen(r.length > 0);
-        setHighlight(0);
         setStatus("done");
       } catch {
         if (!stale) setStatus("error");
@@ -538,7 +545,7 @@ function PlaceAutocomplete({ onSelect, placeholder, label, autoFocus, type = "ci
     if (e.key === "Escape") { e.stopPropagation(); setOpen(false); }
   };
 
-  const message = status === "error" ? "Couldn't search just now. Check your connection and try again."
+  const message = status === "error" && results.length === 0 ? "Couldn't search just now. Check your connection and try again."
     : status === "done" && results.length === 0 ? `No ${type === "country" ? "country" : "city or town"} found. Check the spelling, or try somewhere nearby.`
     : null;
 

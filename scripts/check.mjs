@@ -130,6 +130,8 @@ const A = {
   ...(await import(srcUrl("data/packing-rows.js"))),
   ...(await import(srcUrl("engine/affiliate.js"))),
   ...(await import(srcUrl("engine/packing.js"))),
+  ...(await import(srcUrl("data/places.js"))),
+  ...(await import(srcUrl("engine/places.js"))),
   ...(await import(srcUrl("engine/wardrobe.js"))),
   ...(await import(srcUrl("engine/scoring.js"))),
   ...(await import(srcUrl("engine/api.js"))),
@@ -775,6 +777,30 @@ check("changing dates keeps a split someone adjusted", () => {
   eq(A.fitNights([5, 2], 10), [5, 5], "extra nights go to the last stop");
   eq(A.fitNights([5, 2], 4), [3, 1], "lost nights come off the end, never below one");
   eq(A.fitNights([1, 1, 1], 2), [1, 1, 1], "more stops than nights still gives each one");
+});
+
+check("popular destinations come first, islands and regions included", () => {
+  const top = (q, bias) => A.matchPlaces(q, bias)[0]?.label;
+  eq(["porto", "athens", "bali", "Vancouver", "cancun", "santor", "samui", "st barts", "firenze", "NYC", "Athens, Greece", "tromso", "cote dazur"].map((q) => top(q)),
+    ["Porto, Portugal", "Athens, Greece", "Bali, Indonesia", "Vancouver, Canada", "Cancún, Mexico", "Santorini, Greece", "Koh Samui, Thailand", "Saint Barts, Saint Barthélemy", "Florence, Italy", "New York, United States", "Athens, Greece", "Tromsø, Norway", "Nice, France"]);
+  ok(A.matchPlaces("greece").every((d) => d.country === "Greece") && A.matchPlaces("greece").length > 3, "a country lists its places");
+  eq([A.matchPlaces("p"), A.matchPlaces("springfield"), A.matchPlaces("")], [[], [], []]);
+  eq([top("vic"), top("san", ["cr"])], ["Victoria, Canada", "San José, Costa Rica"], "countries already on the trip win ties");
+});
+check("the service adds to popular places without repeating them", () => {
+  const at = (name, country, lat, lon) => ({ name, country, lat, lon, label: `${name}, ${country}` });
+  const merged = (q, found) => A.mergePlaces(q, A.matchPlaces(q), found).map((p) => p.label);
+  eq(merged("phuket", [at("Phuket City Municipality", "Thailand", 7.89, 98.39), at("Pa Tong", "Thailand", 7.9, 98.3)]), ["Phuket, Thailand", "Pa Tong, Thailand"]);
+  eq(merged("athens", [at("Athens", "United States", 33.96, -83.38), at("Athens", "Greece", 37.98, 23.73)]), ["Athens, Greece", "Athens, United States"], "the other Athens is still there");
+  eq(merged("zadar", [at("Zadarska", "Croatia", 1, 1), at("Zadar", "Croatia", 44.1, 15.2), at("Zadar", "Croatia", 44.1, 15.2)]), ["Zadar, Croatia", "Zadarska, Croatia"], "exact name first, duplicates dropped");
+});
+check("every destination is complete", () => {
+  const bad = A.DESTINATIONS.filter((d) => !d.name || !d.country || !/^[a-z]{2}$/.test(d.countryCode) || !(Math.abs(d.lat) <= 90) || !(Math.abs(d.lon) <= 180) || typeof d.coastal !== "boolean");
+  eq(bad.map((d) => d.label), []);
+  eq(new Set(A.DESTINATIONS.map((d) => d.id)).size, A.DESTINATIONS.length, "listed twice");
+  eq(A.DESTINATIONS.filter((d) => A.matchPlaces(d.name)[0] !== d).map((d) => d.label), [], "typing its name doesn't bring it up first");
+  eq(A.QUICK_PLACES.filter(Boolean).length, 4);
+  return `${A.DESTINATIONS.length} places`;
 });
 
 check("two taps set both dates, and every tap leaves a valid trip", () => {
