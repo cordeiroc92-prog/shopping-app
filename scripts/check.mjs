@@ -777,6 +777,18 @@ check("changing dates keeps a split someone adjusted", () => {
   eq(A.fitNights([1, 1, 1], 2), [1, 1, 1], "more stops than nights still gives each one");
 });
 
+check("two taps set both dates, and every tap leaves a valid trip", () => {
+  const S = "2027-01-06", E = "2027-01-13";
+  eq(A.pickTripDay("start", "2027-01-08", S, E), { start: "2027-01-08", end: E, picking: "end" }, "leave, keeping the return");
+  eq(A.pickTripDay("start", "2027-02-01", S, E), { start: "2027-02-01", end: "2027-02-08", picking: "end" }, "leaving after the old return keeps the length");
+  eq(A.pickTripDay("end", "2027-01-20", S, E), { start: S, end: "2027-01-20", picking: null }, "the leave day never moves when picking the return");
+  eq(A.pickTripDay("end", "2027-01-02", S, E), { start: "2027-01-02", end: E, picking: "end" }, "an earlier day starts again");
+  eq(A.pickTripDay("end", S, S, E).end > S, true, "never a trip of no nights");
+  const feb = A.monthPage("2028-02");
+  eq([feb.label, feb.blanks, feb.days.length, feb.days[28]], ["February 2028", 2, 29, "2028-02-29"], "a leap month");
+  eq([A.shiftMonth("2026-12", 1), A.shiftMonth("2027-01", -1)], ["2027-01", "2026-12"]);
+});
+
 check("a country with no city is one approximate block", () => {
   let p = A.addPlace([], [], place("Japan", "Japan", { wholeCountry: true }), 6, 1);
   eq(p.legs.length, 0); eq(nightsOf(p), [6]);
@@ -1129,7 +1141,33 @@ check("the form asks for what's missing and never for a price", () => {
   ok(/value="Ribbed midi dress"/.test(manual) && /type="file"/.test(manual), "name or photo input missing");
   ok(!/[$£€]\d/.test(manual), "a price appeared from nowhere");
   const read = render(A.LinkResult, { page: readPage });
-  ok(!/type="file"/.test(read) && read.includes("£5.00"), "a page we read in full should show its price and need no photo");
+  ok(read.includes("£5.00"), "a page we read in full should show its price");
+});
+check("a photo can always be added or replaced, in the link form and in the closet", () => {
+  // The button used to appear only when the page named no photo. A shop that
+  // names one and then refuses to serve it left a blank tile and no way out.
+  ok(/Add a photo or screenshot/.test(render(A.LinkResult, { page: refusedPage })), "no photo found");
+  ok(/Use a different photo/.test(render(A.LinkResult, { page: readPage })), "photo found");
+  const form = mount(A.LinkResult, { page: readPage });
+  form.find((e) => e.props.onFail).props.onFail();
+  eq([!!form.find((e) => e.props.onFail), form.find((e) => e.props.onPhoto).props.empty], [false, true], "photo found but it won't load");
+  ok(/Add a photo or screenshot/.test(render(A.GarmentDetail, { garment: { ...linkGarment, photo: null } })), "already in the closet");
+});
+check("choosing a type sets what packing needs, and skipping it is fine", () => {
+  const saved = [];
+  const form = mount(A.LinkResult, { page: readPage, onSave: (g) => saved.push(g) });
+  form.button("Add to closet").props.onClick();
+  form.find((e) => e.props.onPick).props.onPick("sandals");
+  form.button("Add to closet").props.onClick();
+  eq(saved.map((g) => [g.kind, g.category, g.climate]), [[null, null, null], ["sandals", "shoes", "warm"]]);
+});
+check("item types can be found by everyday words", () => {
+  const first = (q) => A.searchTypes(q)[0]?.kind;
+  eq(["t-shirt", "tee", "Dresses", "maxi", "heels", "raincoat", "purse", "bathing suit", "hoodie"].map(first),
+    ["tank", "tank", "sundress", "maxi-dress", "heeled-sandals", "rain-jacket", "crossbody", "bikini", "sweater"]);
+  eq(A.searchTypes("").length, A.WARDROBE_ARCHETYPES.length, "an empty search lists everything");
+  eq(A.searchTypes("toaster"), []);
+  eq(Object.keys(A.TYPE_WORDS).filter((k) => !A.WARDROBE_ARCHETYPES.some((a) => a.kind === k)), [], "words for a type that doesn't exist");
 });
 check("names come from the words in a link, never its ids", () => {
   const n = (path) => A.nameFromLink("https://shop.example" + path);

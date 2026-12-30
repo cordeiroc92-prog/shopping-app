@@ -9,9 +9,9 @@ import { CATALOG, CLOSET_COLORS } from "./data/catalog.js";
 import { OCCASIONS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, QUICK_PLACES } from "./data/packing-rows.js";
 import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
 import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor } from "./engine/packing.js";
-import { productRefFrom, pieceColor, closetMatchesFor, ownedCountFor, archetypeFor, ownedQuestions, garmentFromLink } from "./engine/wardrobe.js";
+import { productRefFrom, pieceColor, closetMatchesFor, ownedCountFor, archetypeFor, ownedQuestions, searchTypes, garmentFromLink } from "./engine/wardrobe.js";
 import { scoreAgainstBoard, shopMatchesFor } from "./engine/scoring.js";
-import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetween, prettyDate, garmentPhotoSrc, unfurlLink } from "./engine/api.js";
+import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetween, prettyDate, localToday, monthPage, shiftMonth, pickTripDay, garmentPhotoSrc, unfurlLink } from "./engine/api.js";
 import {
   Plus, X, Sparkles, ExternalLink,
   Bell, ChevronDown, Check,
@@ -362,6 +362,11 @@ const GLOBAL_STYLES = `
   .fly-bottom-nav { display: flex; }
   .fly-desk-only { display: none; }
   .fly-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  /* Pasting a screenshot is a mouse-and-keyboard habit; on a phone the hint
+     would only be noise. */
+  .fly-paste-hint { display: none; }
+  @media (hover: hover) and (pointer: fine) { .fly-paste-hint { display: block; } }
+
   /* Full-screen sheets are position:fixed, so they sit outside the shell's box
      and have to be centred on their own. With left and right both 0, auto
      margins centre them inside the max-width. */
@@ -694,12 +699,107 @@ const STEP_LABEL = { fontFamily: F.disp, fontSize: 16, fontWeight: 600, letterSp
 const STEP_BUTTON = { width: "100%", minHeight: 50, background: C.ink, color: C.canvas, border: "none", borderRadius: 14, fontFamily: F.sans, fontSize: 15, fontWeight: 600 };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-function TripSetup({ guided, stops, total, startDate, endDate, onStart, onEnd, onAdd, onRemove, onNight, onMove, bias = [], occasions, setOccasions, onNext, onClose }) {
+// Both dates on one calendar: tap the day you leave, then the day you come
+// home. The two boxes say which one is being picked and stay filled in
+// throughout, and tapping either one changes just that end.
+function TripDates({ start, end, onChange }) {
+  const [picking, setPicking] = useState(null); // null | start | end
+  const [month, setMonth] = useState(start.slice(0, 7));
+  const [cursor, setCursor] = useState(start); // the one day Tab lands on
+  const gridRef = useRef(null);
+  const calRef = useRef(null);
+  useEffect(() => {
+    // The whole month clear of the sheet's sticky button, moving only if needed.
+    if (picking) calRef.current?.scrollIntoView({ block: "nearest" });
+  }, [!!picking, month]); // eslint-disable-line
+  const today = localToday();
+  const earliest = start < today ? start : today; // a trip already under way can still be edited
+  const page = monthPage(month);
+  const full = (iso) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+  const short = (iso) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+
+  const open = (which) => {
+    if (picking === which) { setPicking(null); return; }
+    const day = which === "start" ? start : end;
+    // Leave the page alone if the calendar is already open and shows this day.
+    if (!picking || !page.days.includes(day)) setMonth(day.slice(0, 7));
+    setCursor(day);
+    setPicking(which);
+  };
+  const pick = (day) => {
+    const next = pickTripDay(picking, day, start, end);
+    onChange(next.start, next.end);
+    setCursor(day);
+    setPicking(next.picking);
+  };
+  const turn = (n) => { const m = shiftMonth(month, n); setMonth(m); setCursor(m === earliest.slice(0, 7) ? earliest : `${m}-01`); };
+  const onKeyDown = (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const day = addDays(cursor, step);
+    if (day < earliest) return;
+    setCursor(day);
+    setMonth(day.slice(0, 7));
+    requestAnimationFrame(() => gridRef.current?.querySelector('[tabindex="0"]')?.focus());
+  };
+
+  const box = (which, label, iso) => (
+    <button type="button" className="focus-ring" aria-expanded={picking === which} onClick={() => open(which)}
+      style={{ flex: 1, minWidth: 0, textAlign: "left", background: picking === which ? C.canvas : C.wash, border: `1px solid ${picking === which ? C.ink : C.line}`, boxShadow: picking === which ? `inset 0 0 0 1px ${C.ink}` : "none", borderRadius: 14, padding: "10px 14px", fontFamily: F.sans, color: C.ink }}>
+      <span style={{ display: "block", fontSize: 12.5, color: C.soft }}>{label}</span>
+      <span style={{ display: "block", fontSize: 16, fontWeight: 600, marginTop: 3 }}>{short(iso)}</span>
+    </button>
+  );
+  const arrow = { width: 44, height: 44, borderRadius: "50%", border: "none", background: "none", color: C.ink, display: "grid", placeItems: "center", padding: 0 };
+  const atStart = month <= earliest.slice(0, 7);
+
+  return (
+    <div onKeyDown={(e) => { if (e.key === "Escape" && picking) { e.stopPropagation(); setPicking(null); } }}>
+      <div style={{ display: "flex", gap: 8 }}>
+        {box("start", "Leave", start)}
+        {box("end", "Come home", end)}
+      </div>
+      {picking && (
+        <div ref={calRef} role="group" aria-label="Trip dates" style={{ scrollMarginBottom: 96, marginTop: 8, border: `1px solid ${C.line}`, borderRadius: 14, padding: "10px 8px 12px" }}>
+          <p role="status" style={{ textAlign: "center", fontFamily: F.sans, fontSize: 13, color: C.soft, margin: "2px 0 4px" }}>
+            {picking === "start" ? "Tap the day you leave" : "Now tap the day you come home"}
+          </p>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <button type="button" className="focus-ring" aria-label="Previous month" disabled={atStart} onClick={() => turn(-1)} style={{ ...arrow, opacity: atStart ? 0.25 : 1 }}><ChevronRight size={18} style={{ transform: "rotate(180deg)" }} /></button>
+            <span style={{ fontFamily: F.disp, fontSize: 16, fontWeight: 600, letterSpacing: "-0.01em" }}>{page.label}</span>
+            <button type="button" className="focus-ring" aria-label="Next month" onClick={() => turn(1)} style={arrow}><ChevronRight size={18} /></button>
+          </div>
+          <div aria-hidden="true" style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", textAlign: "center", fontFamily: F.sans, fontSize: 12, color: C.soft, padding: "4px 0" }}>
+            {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => <span key={i}>{d}</span>)}
+          </div>
+          <div ref={gridRef} onKeyDown={onKeyDown} style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", rowGap: 2 }}>
+            {page.days.map((d, i) => {
+              const isStart = d === start, isEnd = d === end, edge = isStart || isEnd;
+              const off = d < earliest;
+              return (
+                <button key={d} type="button" className="focus-ring" disabled={off} tabIndex={d === cursor ? 0 : -1} aria-pressed={edge}
+                  aria-label={`${full(d)}${isStart ? ", leave" : isEnd ? ", come home" : ""}`}
+                  onClick={() => pick(d)}
+                  style={{ gridColumnStart: i === 0 ? page.blanks + 1 : undefined, height: 44, padding: 0, border: "none", borderRadius: 0, color: C.ink,
+                    background: isStart ? `linear-gradient(90deg, transparent 50%, ${C.line} 50%)` : isEnd ? `linear-gradient(90deg, ${C.line} 50%, transparent 50%)` : d > start && d < end ? C.line : "none" }}>
+                  <span style={{ width: 42, height: 42, margin: "0 auto", borderRadius: "50%", display: "grid", placeItems: "center", background: edge ? C.ink : "transparent", color: edge ? C.canvas : off ? "#BDB9B1" : C.ink, fontFamily: F.sans, fontSize: 14.5, fontWeight: edge || d === today ? 700 : 500 }}>
+                    {Number(d.slice(8))}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TripSetup({ guided, stops, total, startDate, endDate, onDates, onAdd, onRemove, onNight, onMove, bias = [], occasions, setOccasions, onNext, onClose }) {
   const [wholeCountry, setWholeCountry] = useState(false);
   const assigned = stops.reduce((n, x) => n + x.nights, 0);
   const small = { width: 40, height: 40, borderRadius: "50%", border: `1px solid ${C.line}`, background: C.canvas, color: C.ink, fontSize: 17, lineHeight: 1, padding: 0 };
-  const dateBox = { flex: 1, minWidth: 0, background: C.wash, border: `1px solid ${C.line}`, borderRadius: 14, padding: "10px 14px" };
-  const dateInput = { width: "100%", minWidth: 0, border: "none", background: "transparent", padding: "3px 0 0", fontSize: 16, fontWeight: 600, color: C.ink };
   return (
     <StepSheet
       title={guided ? "Where and when?" : "Your trip"}
@@ -762,16 +862,7 @@ function TripSetup({ guided, stops, total, startDate, endDate, onStart, onEnd, o
       )}
 
       <h3 style={STEP_LABEL}>Dates</h3>
-      <div style={{ display: "flex", gap: 8 }}>
-        <label style={dateBox}>
-          <span style={{ display: "block", fontFamily: F.sans, fontSize: 12.5, color: C.soft }}>Leave</span>
-          <input className="focus-ring" type="date" value={startDate} onChange={(e) => onStart(e.target.value)} style={dateInput} />
-        </label>
-        <label style={dateBox}>
-          <span style={{ display: "block", fontFamily: F.sans, fontSize: 12.5, color: C.soft }}>Come home</span>
-          <input className="focus-ring" type="date" value={endDate} min={addDays(startDate, 1)} onChange={(e) => onEnd(e.target.value)} style={dateInput} />
-        </label>
-      </div>
+      <TripDates start={startDate} end={endDate} onChange={onDates} />
       <p style={{ fontFamily: F.sans, fontSize: 13, color: assigned > total ? C.accent : C.soft, margin: "8px 2px 0" }}>
         {assigned > total ? `${plural(stops.length, "stop")} won't fit in ${plural(total, "night")}. Add some days, or remove a stop.` : plural(total, "night")}
       </p>
@@ -1786,15 +1877,12 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     if (a.country === b.country) setLegs((ls) => swap(ls, (l) => l.id === a.id, (l) => l.id === b.id));
     else setCountries((cs) => swap(cs, (c) => c.name === a.country, (c) => c.name === b.country));
   };
-  // Clearing a date field reports "", which isn't a date to plan with.
   const changeDates = (start, end) => {
     setStartDate(start);
     setEndDate(end);
     const nights = Math.max(1, daysBetween(start, end));
     commitPlan(applyNights(countries, legs, fitNights(stops.map((x) => x.nights), nights)), manualSplit);
   };
-  const changeStart = (v) => { if (v) changeDates(v, v < endDate ? endDate : addDays(v, tripDays)); };
-  const changeEnd = (v) => { if (v) changeDates(startDate, v > startDate ? v : addDays(startDate, 1)); };
 
   // ISO codes of the trip's countries — cities there rank first when searching.
   const countryBias = useMemo(
@@ -2607,8 +2695,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
           total={tripDays}
           startDate={startDate}
           endDate={endDate}
-          onStart={changeStart}
-          onEnd={changeEnd}
+          onDates={changeDates}
           onAdd={addStop}
           onRemove={dropStop}
           onNight={shiftNight}
@@ -3177,7 +3264,7 @@ async function resizePhotoFile(file) {
 // Draws a garment's photo wherever it came from. Camera photos are base64 and
 // can't fail; link photos are fetched through api/image.js and can, so a
 // broken one falls back to a plain tile instead of the browser's torn-page icon.
-function GarmentPhoto({ photo, alt, style }) {
+function GarmentPhoto({ photo, alt, style, onFail }) {
   const [failed, setFailed] = useState(false);
   if (failed) {
     return (
@@ -3186,7 +3273,162 @@ function GarmentPhoto({ photo, alt, style }) {
       </div>
     );
   }
-  return <img src={garmentPhotoSrc(photo)} alt={alt} onError={() => setFailed(true)} style={style} />;
+  return <img src={garmentPhotoSrc(photo)} alt={alt} onError={() => { setFailed(true); onFail && onFail(); }} style={style} />;
+}
+
+// Adds or swaps one garment's photo: pick a file, or paste a screenshot. A big
+// tile while there's no photo to show, a small button once there is.
+function PhotoPicker({ empty, onPhoto, onBusy }) {
+  const fileRef = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const take = async (file) => {
+    if (!file) return;
+    setBusy(true);
+    onBusy && onBusy(true);
+    setError("");
+    try {
+      onPhoto(await resizePhotoFile(file));
+    } catch (err) {
+      setError(err.message || "That photo couldn't be added.");
+    } finally {
+      setBusy(false);
+      onBusy && onBusy(false);
+    }
+  };
+  const takeRef = useRef(take);
+  takeRef.current = take;
+  useEffect(() => {
+    // Only when the clipboard holds a picture, so pasting text still works.
+    const onPaste = (e) => {
+      const file = Array.from(e.clipboardData?.files || []).find((f) => f.type.startsWith("image/"));
+      if (file) { e.preventDefault(); takeRef.current(file); }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
+
+  return (
+    <div style={{ marginBottom: 20 }}>
+      <input ref={fileRef} type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; take(f); }} style={{ display: "none" }} aria-hidden="true" tabIndex={-1} />
+      <button type="button" className="focus-ring" disabled={busy} onClick={() => fileRef.current && fileRef.current.click()}
+        style={empty
+          ? { width: "100%", minHeight: 150, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, background: C.wash, border: `1.5px dashed ${C.soft}`, borderRadius: 14, color: C.ink, fontFamily: F.sans, fontSize: 15, fontWeight: 600, cursor: busy ? "wait" : "pointer" }
+          : { ...CHIP, minHeight: 44, padding: "0 16px", fontSize: 13, cursor: busy ? "wait" : "pointer" }}>
+        <Plus size={empty ? 20 : 13} /> {busy ? "Adding…" : empty ? "Add a photo or screenshot" : "Use a different photo"}
+        {empty && !busy && <span className="fly-paste-hint" style={{ fontSize: 13, fontWeight: 400, color: C.soft }}>Choose a file, or copy a screenshot and paste it here</span>}
+      </button>
+      {error && <p role="alert" style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.accent, margin: "10px 0 0" }}>{error}</p>}
+    </div>
+  );
+}
+
+// Picking one type sets everything the packing engine needs, without asking
+// three questions. No type picked leaves the garment as it was.
+function withType(garment, kind) {
+  const type = WARDROBE_ARCHETYPES.find((a) => a.kind === kind);
+  return {
+    ...garment,
+    kind: kind || null,
+    category: type?.category ?? garment.category ?? null,
+    climate: type?.climate ?? garment.climate ?? null,
+  };
+}
+
+// "What is it?" A search box that opens the whole list, so it works for people
+// who know the word and people who'd rather look.
+function TypePicker({ kind, onPick }) {
+  const id = useId();
+  const boxRef = useRef(null);
+  const listRef = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [at, setAt] = useState(0);
+  const chosen = WARDROBE_ARCHETYPES.find((a) => a.kind === kind) || null;
+  const found = searchTypes(text);
+  const grouped = !text.trim();
+
+  const show = () => {
+    if (open) return;
+    setText("");
+    setAt(Math.max(0, WARDROBE_ARCHETYPES.indexOf(chosen)));
+    setOpen(true);
+  };
+  useEffect(() => {
+    if (!open) return;
+    // Bring the field to the top, or a phone keyboard hides the list under it.
+    boxRef.current?.scrollIntoView({ block: "start" });
+    const away = (e) => { if (!boxRef.current?.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+  useEffect(() => {
+    // Scrolls the list only; scrollIntoView would move the whole sheet too.
+    const list = listRef.current, row = open && list?.querySelector('[aria-selected="true"]');
+    if (!row) return;
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop - 30;
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
+  }, [open, at]);
+
+  const choose = (t) => { onPick(t.kind); setOpen(false); };
+  const onKeyDown = (e) => {
+    if (!open) {
+      if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); show(); }
+      return;
+    }
+    if (e.key === "ArrowDown") { e.preventDefault(); setAt((i) => Math.min(i + 1, found.length - 1)); }
+    if (e.key === "ArrowUp") { e.preventDefault(); setAt((i) => Math.max(i - 1, 0)); }
+    if (e.key === "Enter") { e.preventDefault(); if (found[at]) choose(found[at]); }
+    if (e.key === "Escape") { e.stopPropagation(); setOpen(false); }
+    if (e.key === "Tab") setOpen(false);
+  };
+
+  return (
+    <div ref={boxRef} style={{ scrollMarginTop: 12 }}>
+      <label htmlFor={`${id}-input`} style={{ display: "block", fontFamily: F.sans, fontSize: 14, fontWeight: 600, color: C.ink, margin: "0 0 2px" }}>What is it?</label>
+      <p style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, margin: "0 0 8px", lineHeight: 1.45 }}>This is what lets a trip know you already own it.</p>
+      <div style={{ position: "relative" }}>
+        <input
+          id={`${id}-input`}
+          className="focus-ring"
+          type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={`${id}-list`}
+          aria-autocomplete="list"
+          aria-activedescendant={open && found[at] ? `${id}-${found[at].id}` : undefined}
+          autoComplete="off"
+          value={open ? text : chosen?.label || ""}
+          placeholder={open && chosen ? chosen.label : "Search, or choose from the list"}
+          onFocus={show}
+          onClick={show}
+          onChange={(e) => { setOpen(true); setText(e.target.value); setAt(0); }}
+          onKeyDown={onKeyDown}
+          style={{ width: "100%", height: 52, padding: "0 44px 0 16px", borderRadius: 14, border: `1px solid ${C.line}`, background: C.wash, color: C.ink, fontFamily: F.sans, fontSize: 16 }}
+        />
+        <ChevronDown size={18} color={C.soft} aria-hidden="true" style={{ position: "absolute", right: 16, top: 17, pointerEvents: "none" }} />
+      </div>
+      {open && (found.length === 0 ? (
+        <p role="status" style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, margin: "8px 2px 0" }}>Nothing matches. Try a simpler word, like dress, shoes or bag.</p>
+      ) : (
+        <div id={`${id}-list`} ref={listRef} role="listbox" aria-label="Types of item" style={{ position: "relative", marginTop: 8, maxHeight: 268, overflowY: "auto", border: `1px solid ${C.line}`, borderRadius: 14, background: C.canvas }}>
+          {found.map((t, i) => (
+            <React.Fragment key={t.id}>
+              {grouped && (i === 0 || found[i - 1].category !== t.category) && (
+                <div role="presentation" style={{ padding: "12px 16px 4px", fontFamily: F.sans, fontSize: 12.5, color: C.soft, textTransform: "capitalize" }}>{t.category}</div>
+              )}
+              <button type="button" role="option" id={`${id}-${t.id}`} tabIndex={-1} aria-selected={i === at}
+                onClick={() => choose(t)} onMouseMove={() => i !== at && setAt(i)}
+                style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", minHeight: 44, padding: "0 16px", border: "none", textAlign: "left", background: i === at ? C.wash : C.canvas, color: C.ink, fontFamily: F.sans, fontSize: 15, fontWeight: t === chosen ? 600 : 400 }}>
+                {t.label}{t === chosen && <Check size={16} />}
+              </button>
+            </React.Fragment>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /* ---------------------------------------------------
@@ -3460,33 +3702,18 @@ const LINK_PRIMARY = { display: "block", width: "100%", textAlign: "center", bac
 // that don't often have a clumsy title. The price is the exception. It is only
 // ever the page's, so it's shown and never asked for.
 function LinkResult({ page, onSave, onBack }) {
-  const fileRef = useRef(null);
   const [name, setName] = useState(page.title || "");
   const [photo, setPhoto] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false); // the shop named a photo that won't load
+  const [kind, setKind] = useState("");
 
-  const shown = photo || page.image;
+  const shown = photo || (failed ? null : page.image);
   const ready = !busy && Boolean(name.trim());
   const facts = [
     page.price != null ? formatPrice(page.price, page.currency) : page.note ? null : "No price found on the page",
     page.siteName || siteFromUrl(page.url),
   ].filter(Boolean).join(" · ");
-
-  const pickPhoto = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setBusy(true);
-    setError("");
-    try {
-      setPhoto(await resizePhotoFile(file));
-    } catch (err) {
-      setError(err.message || "That photo couldn't be added.");
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <>
@@ -3496,22 +3723,15 @@ function LinkResult({ page, onSave, onBack }) {
             {page.note} Add the details yourself and we'll keep the link.
           </p>
         )}
-        <div style={{ width: 180, aspectRatio: "3 / 4", background: C.wash, borderRadius: 14, overflow: "hidden", marginBottom: 14 }}>
-          {shown ? (
-            <GarmentPhoto key={shown} photo={shown} alt={name || "Product"} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-          ) : (
-            <div style={{ height: "100%", display: "grid", placeItems: "center", color: C.muted, fontFamily: F.sans, fontSize: 11 }}>No photo</div>
-          )}
-        </div>
-        {!page.image && (
-          <div style={{ marginBottom: 20 }}>
-            <input ref={fileRef} type="file" accept="image/*" onChange={pickPhoto} style={{ display: "none" }} aria-hidden="true" tabIndex={-1} />
-            <button className="focus-ring" disabled={busy} onClick={() => fileRef.current && fileRef.current.click()} style={{ ...CHIP, cursor: busy ? "wait" : "pointer" }}>
-              <Plus size={12} /> {busy ? "Adding…" : photo ? "Change photo" : "Add a photo or screenshot"}
-            </button>
-            {error && <p role="alert" style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.accent, margin: "10px 0 0" }}>{error}</p>}
+        {shown && (
+          <div style={{ width: 180, aspectRatio: "3 / 4", background: C.wash, borderRadius: 14, overflow: "hidden", marginBottom: 12 }}>
+            <GarmentPhoto key={shown} photo={shown} alt={name || "Product"} onFail={() => setFailed(true)} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
           </div>
         )}
+        {failed && !photo && (
+          <p role="status" style={{ fontFamily: F.sans, fontSize: 14, lineHeight: 1.5, color: C.soft, margin: "0 0 12px" }}>The shop's photo didn't load, so add your own.</p>
+        )}
+        <PhotoPicker empty={!shown} onPhoto={setPhoto} onBusy={setBusy} />
         <label htmlFor="fly-link-name" style={{ display: "block", fontFamily: F.sans, fontSize: 11, fontWeight: 600, letterSpacing: "0.12em", textTransform: "uppercase", color: C.muted, marginBottom: 6 }}>Name</label>
         <input
           id="fly-link-name"
@@ -3521,13 +3741,14 @@ function LinkResult({ page, onSave, onBack }) {
           className="focus-ring"
           style={{ width: "100%", boxSizing: "border-box", padding: "10px 0", border: "none", borderBottom: `1px solid ${C.ink}`, borderRadius: 0, background: "transparent", fontFamily: F.sans, fontSize: 16, color: C.ink, outline: "none", marginBottom: 6 }}
         />
-        <div style={{ fontFamily: F.sans, fontSize: 13.5, color: C.muted, marginTop: 4 }}>{facts}</div>
+        <div style={{ fontFamily: F.sans, fontSize: 13.5, color: C.muted, marginTop: 4, marginBottom: 24 }}>{facts}</div>
+        <TypePicker kind={kind} onPick={setKind} />
       </div>
       <div style={{ padding: `14px 18px calc(14px + env(safe-area-inset-bottom))`, borderTop: `1px solid ${C.line}`, background: C.canvas, position: "sticky", bottom: 0 }}>
         <button
           className="focus-ring"
           disabled={!ready}
-          onClick={() => onSave(garmentFromLink(newGarmentId(), { ...page, title: name.trim(), image: shown }))}
+          onClick={() => onSave(withType(garmentFromLink(newGarmentId(), { ...page, title: name.trim(), image: shown }), kind))}
           style={{ ...LINK_PRIMARY, cursor: ready ? "pointer" : "default", opacity: ready ? 1 : 0.5 }}
         >
           Add to closet
@@ -3546,29 +3767,22 @@ function LinkResult({ page, onSave, onBack }) {
 function GarmentDetail({ garment, onClose, onSave, onRemove }) {
   const [name, setName] = useState(garment.name || "");
   const [kind, setKind] = useState(garment.kind || "");
-
-  // Kind implies category and climate, so picking one sets all three and the
-  // packing engine gets what it needs without asking three questions.
-  const archetype = WARDROBE_ARCHETYPES.find((a) => a.kind === kind) || null;
+  const [photo, setPhoto] = useState(garment.photo || null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   // Only pieces added by link have somewhere to go back to.
   const source = garment.linkUrl ? buyLinkFor(garment) : null;
 
-  const save = () => onSave({
-    ...garment,
-    name: name.trim(),
-    kind: kind || null,
-    category: archetype?.category ?? garment.category ?? null,
-    climate: archetype?.climate ?? garment.climate ?? null,
-  });
+  const save = () => onSave(withType({ ...garment, photo, name: name.trim() }, kind));
 
   return (
     <div className="fly-sheet" style={{ zIndex: 60, background: C.canvas }}>
       <div style={{ position: "relative", background: C.wash, flexShrink: 0 }}>
-        {garment.photo ? (
-          <GarmentPhoto photo={garment.photo} alt="" style={{ width: "100%", maxHeight: 380, objectFit: "contain", display: "block" }} />
+        {photo && !failed ? (
+          <GarmentPhoto key={photo} photo={photo} alt="" onFail={() => setFailed(true)} style={{ width: "100%", maxHeight: 380, objectFit: "contain", display: "block" }} />
         ) : (
-          <div style={{ height: 220, display: "grid", placeItems: "center", color: C.muted }}>No photo</div>
+          <div style={{ height: 66 }} />
         )}
         <button
           className="focus-ring"
@@ -3581,6 +3795,7 @@ function GarmentDetail({ garment, onClose, onSave, onRemove }) {
       </div>
 
       <div style={{ padding: "18px 18px 0", flex: 1 }}>
+        <PhotoPicker empty={!photo || failed} onPhoto={(p) => { setPhoto(p); setFailed(false); }} onBusy={setBusy} />
         {source && source.exact && (
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 22, fontFamily: F.sans, fontSize: 13.5, color: C.muted }}>
             {garment.price != null && hasRealPrice(garment) && (
@@ -3608,27 +3823,7 @@ function GarmentDetail({ garment, onClose, onSave, onRemove }) {
           style={{ width: "100%", boxSizing: "border-box", padding: "10px 0", border: "none", borderBottom: `1px solid ${C.ink}`, background: "transparent", fontFamily: F.sans, fontSize: 15, color: C.ink, outline: "none" }}
         />
 
-        <label style={{ display: "block", fontFamily: F.sans, fontSize: 11, fontWeight: 600, letterSpacing: "0.12em", textTransform: "uppercase", color: C.muted, margin: "22px 0 6px" }}>
-          What is it?
-        </label>
-        <p style={{ fontFamily: F.sans, fontSize: 12.5, color: C.muted, margin: "0 0 10px", lineHeight: 1.45 }}>
-          This is what lets a trip know you already own it.
-        </p>
-        <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
-          {WARDROBE_ARCHETYPES.map((a) => (
-            <button
-              key={a.id}
-              className="focus-ring"
-              onClick={() => setKind(a.kind)}
-              style={{ ...CHIP, cursor: "pointer",
-                background: kind === a.kind ? C.ink : C.wash,
-                color: kind === a.kind ? C.canvas : C.ink,
-                borderColor: kind === a.kind ? C.ink : C.line }}
-            >
-              {a.label}
-            </button>
-          ))}
-        </div>
+        <div style={{ marginTop: 24 }}><TypePicker kind={kind} onPick={setKind} /></div>
 
         <button
           className="focus-ring"
@@ -3643,6 +3838,7 @@ function GarmentDetail({ garment, onClose, onSave, onRemove }) {
         <button
           className="focus-ring"
           onClick={save}
+          disabled={busy}
           style={{ display: "block", width: "100%", textAlign: "center", background: C.ink, color: C.canvas, border: 0, fontFamily: F.sans, fontSize: 14, fontWeight: 600, padding: 16, borderRadius: 14, cursor: "pointer" }}
         >
           Save

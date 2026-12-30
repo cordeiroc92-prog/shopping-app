@@ -179,3 +179,36 @@ export function daysBetween(a, b) {
 export function prettyDate(iso) {
   return new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
+
+// Today where the person is. toISO() is UTC, which is already tomorrow on a
+// North American evening.
+export function localToday(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// One calendar page. `month` is "2027-01"; `blanks` is how many empty cells come
+// before the 1st in a week that starts on Sunday.
+export function monthPage(month) {
+  const first = new Date(`${month}-01T00:00:00Z`);
+  const count = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return {
+    label: first.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }),
+    blanks: first.getUTCDay(),
+    days: Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`),
+  };
+}
+
+export function shiftMonth(month, n) {
+  const d = new Date(`${month}-01T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return toISO(d).slice(0, 7);
+}
+
+// One tap on the trip calendar. `picking` is the end being chosen. The dates
+// are a valid trip after every tap, so someone can stop at any point.
+export function pickTripDay(picking, day, start, end) {
+  if (picking === "end" && day > start) return { start, end: day, picking: null };
+  // Leaving on this day, or a "come home" on or before the leave day, which can
+  // only mean they're starting again from here.
+  return { start: day, end: end > day ? end : addDays(day, Math.max(1, daysBetween(start, end))), picking: "end" };
+}

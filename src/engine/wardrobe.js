@@ -1,6 +1,6 @@
 import { CLOSET_COLORS } from "../data/catalog.js";
 import { withoutAmazonTag } from "./affiliate.js";
-import { WARDROBE_ARCHETYPES } from "../data/packing-rows.js";
+import { WARDROBE_ARCHETYPES, TYPE_WORDS } from "../data/packing-rows.js";
 
 // A closet piece is an archetype ("Jeans") by default, but it can optionally be
 // linked to a real product so the closet shows an actual photo and a buy link
@@ -129,4 +129,17 @@ export function ownedQuestions(rows, wardrobe, garments = [], exact = {}) {
       : have > 0 ? "more" : "ask";
     return { ...q, have, fromPhotos, status };
   });
+}
+
+const plainWords = (text) => text.toLowerCase().split(/[\s/]+/).flatMap((w) => [w.replace(/[^a-z0-9]/g, ""), ...w.split("-")]).filter(Boolean);
+
+// Closet types matching what someone typed, best first: a match on the type's
+// own name beats a match on its category or another word for it.
+export function searchTypes(query) {
+  const asked = query.toLowerCase().split(/[\s/]+/).map((w) => w.replace(/[^a-z0-9]/g, "")).filter(Boolean);
+  if (asked.length === 0) return WARDROBE_ARCHETYPES;
+  const hits = (words) => asked.every((q) => words.some((w) => w.startsWith(q) || (q.length > 3 && q.endsWith("s") && w.startsWith(q.slice(0, -1)))));
+  const byName = WARDROBE_ARCHETYPES.filter((t) => hits(plainWords(t.label)));
+  const byOther = WARDROBE_ARCHETYPES.filter((t) => !byName.includes(t) && hits(plainWords(`${t.label} ${t.category} ${TYPE_WORDS[t.kind] || ""}`)));
+  return [...byName, ...byOther];
 }

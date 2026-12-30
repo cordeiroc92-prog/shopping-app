@@ -262,3 +262,20 @@ export const QUICK_PLACES = [
   { name: "Vienna", country: "Austria", countryCode: "at", lat: 48.2083537, lon: 16.3725042, label: "Vienna, Austria", coastal: false },
   { name: "Funchal", country: "Portugal", countryCode: "pt", lat: 32.6496497, lon: -16.9086783, label: "Funchal, Portugal", coastal: true },
 ];
+
+// Other words people use for each closet type, so searching "tee" or "heels"
+// finds something. Only words the type really covers: a wrong match would tell
+// a trip that someone owns a thing they don't.
+export const TYPE_WORDS = {
+  tank: "t-shirt tshirt tee shirt top camisole", blouse: "shirt button-up linen top", "crochet-top": "knit",
+  sweater: "jumper pullover hoodie sweatshirt turtleneck", cardigan: "sweater knit",
+  sundress: "summer mini midi dress", "maxi-dress": "long", "slip-dress": "satin silk midi",
+  "cocktail-dress": "party evening mini", gown: "evening dress black tie", romper: "one-piece", jumpsuit: "one-piece",
+  coord: "two-piece outfit", bikini: "swimsuit bathing suit", "one-piece": "bathing suit", coverup: "sarong pareo",
+  kaftan: "caftan cover-up", "wide-leg-pants": "pants linen palazzo", shorts: "denim linen", jeans: "denim pants trousers",
+  skirt: "mini midi maxi", blazer: "jacket", "denim-jacket": "jean", coat: "jacket winter wool puffer parka",
+  "rain-jacket": "raincoat waterproof windbreaker", sandals: "flip-flops slides", espadrilles: "heels",
+  "heeled-sandals": "heels", sneakers: "trainers running walking", "straw-tote": "beach basket",
+  crossbody: "purse handbag shoulder day", clutch: "purse", sunglasses: "shades", "sun-hat": "cap bucket straw",
+  scarf: "shawl wrap pashmina", earrings: "jewelry jewellery hoops",
+};

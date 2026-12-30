@@ -44,6 +44,11 @@
   .fly-bottom-nav { display: flex; }
   .fly-desk-only { display: none; }
   .fly-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  /* Pasting a screenshot is a mouse-and-keyboard habit; on a phone the hint
+     would only be noise. */
+  .fly-paste-hint { display: none; }
+  @media (hover: hover) and (pointer: fine) { .fly-paste-hint { display: block; } }
+
   /* Full-screen sheets are position:fixed, so they sit outside the shell&#x27;s box
      and have to be centred on their own. With left and right both 0, auto
      margins centre them inside the max-width. */
