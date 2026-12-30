@@ -919,6 +919,11 @@ check("far-off weather is never called a forecast", () => {
   ok(/Rain on 1 day/.test(over) && !/likely|Forecast/.test(over), "a finished trip talks about the future");
   ok(/Cold days, freezing nights/.test(html) && /Based on last year/.test(html) && /Try again/.test(html), "the summary is missing");
   ok(!/>Forecast</.test(html) && !/Day by day/.test(html), "last year's days are drawn as if they were a forecast");
+  // Everything about a day has to be readable without tapping it.
+  const soon = render(A.WeatherStrip, { forecast: { days: [{ city: "Vienna", date: "2027-01-06", hi: 17, lo: 9, icon: "sun" }, { city: "Vienna", date: "2027-01-07", hi: 14, lo: 8, icon: "rain" }], loading: false, failed: [], unplaced: [] } });
+  ok(/Mild days, cool nights/.test(soon) && /Up to 17° by day and down to 8° at night\. Rain likely on 1 day\./.test(soon), "the forecast isn't summed up");
+  eq(A.feelOf(-1, -5), "freezing days and nights");
+  ok(/Wed/.test(soon) && /aria-label="Rain"/.test(soon) && />14°</.test(soon) && !/<button/.test(soon), "a day's weather is missing or needs a tap");
 });
 check("reopening a trip keeps what you chose, and gains new rows", () => {
   const saved = [{ id: "s1", label: "Old name", packed: true, pieces: ["g1"], haveQty: 2 }, { id: "s3", out: true }];

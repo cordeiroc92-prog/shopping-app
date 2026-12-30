@@ -10,7 +10,7 @@ import { CATALOG, CLOSET_COLORS } from "./data/catalog.js";
 import { OCCASIONS, PLAN_GROUPS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, GARMENT_TYPES, OTHER_TYPES } from "./data/packing-rows.js";
 import { QUICK_PLACES } from "./data/places.js";
 import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
-import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor, mergeRows, tripForecast, typicalByCity, feelOf, conditionsFrom, planAdds } from "./engine/packing.js";
+import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor, mergeRows, tripForecast, typicalByCity, weatherByCity, feelOf, conditionsFrom, planAdds } from "./engine/packing.js";
 import { shareCopy, sameCopy } from "./engine/share.js";
 import { productRefFrom, pieceColor, closetMatchesFor, archetypeFor, ownedQuestions, ownershipByRow, searchTypes, garmentFromLink } from "./engine/wardrobe.js";
 import { matchPlaces, mergePlaces, suggestPlans, knowsPlace } from "./engine/places.js";
@@ -19,7 +19,7 @@ import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetw
 import {
   Plus, X, Sparkles, ExternalLink,
   Bell, ChevronDown, Check,
-  Sun, CloudSun, MapPin, Luggage, ChevronRight, ShoppingBag,
+  Sun, Cloud, CloudRain, CloudSun, MapPin, Luggage, ChevronRight, ShoppingBag,
   Heart, ArrowLeft, Plane, Search,
   RotateCcw, Compass,
 } from "lucide-react";
@@ -1403,67 +1403,60 @@ function mergeEssentials(savedRows, canonical) {
   return [...base, ...customs];
 }
 
-// The trip's weather, one bar a day from its low to its high. Tap a day for the
-// details. Trips too far off for a forecast get a summary in words.
-const RAIN_BLUE = "#4C7FA8";
-const dayTone = (hi) => (hi >= 24 ? "#E3B47A" : hi >= 14 ? "#D9CDB4" : "#A9BCC6");
+// What the weather will be like, in words, then each day's high, low and sun,
+// cloud or rain, all readable without tapping. Trips too far off for a forecast
+// get the words only: last year's days say nothing about this year's.
+const DAY_ICON = { sun: ["Sun", Sun, "#A8741A"], cloud: ["Cloud", Cloud, C.soft], rain: ["Rain", CloudRain, "#2F6690"] };
+const weekday = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+
 function WeatherStrip({ forecast, past, onRetry, onAddCity }) {
-  const [picked, setPicked] = useState(null);
   const { loading, failed, unplaced } = forecast;
-  // Only a real forecast is worth a day-by-day picture. Last year's days are
-  // summed up in words instead.
   const days = forecast.days.filter((d) => !d.typical);
   const usual = typicalByCity(forecast.days);
   const any = forecast.days.length > 0;
+  const stops = weatherByCity(days);
+  const named = stops.length + usual.length > 1;
   const note = { fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.soft, margin: "10px 0 0" };
   const link = { background: "none", border: "none", padding: "8px 0", fontFamily: F.sans, fontSize: 13, fontWeight: 600, color: C.ink, textDecoration: "underline" };
-  const his = days.map((d) => d.hi), los = days.map((d) => d.lo);
-  const top = Math.max(...his) + 2, span = top - Math.min(...los) + 2;
-  const wet = days.filter((d) => d.icon === "rain").length;
-  const day = days[picked];
-  const cities = new Set(days.map((d) => d.city)).size;
+  const head = (u) => <div style={{ fontFamily: F.disp, fontSize: 18, fontWeight: 700, lineHeight: 1.25 }}>{named ? `${u.city}: ${u.feel}` : sentence(u.feel)}</div>;
+  const line = { fontSize: 14, lineHeight: 1.5, color: C.ink, marginTop: 2 };
   return (
     <section aria-label="Weather for this trip" style={{ background: C.wash, borderRadius: 18, padding: "14px 14px 12px", marginTop: 14 }}>
-      {days.length > 0 && (
-        <>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 10 }}>
-            <span style={{ fontFamily: F.disp, fontSize: 18, fontWeight: 700 }}>{Math.min(...los)}° to {Math.max(...his)}°C</span>
-            <span style={{ fontFamily: F.sans, fontSize: 13, color: C.soft }}>{past ? "The weather you had" : "Forecast"}</span>
-          </div>
-          <div style={{ overflowX: "auto", padding: 3, margin: -3 }}>
-            <div role="group" aria-label="Day by day" style={{ display: "flex", gap: 3, height: 76 }}>
-              {days.map((d, i) => (
-                <button key={`${d.city}-${d.date}`} type="button" className="focus-ring" aria-pressed={picked === i} onClick={() => setPicked(picked === i ? null : i)}
-                  aria-label={`${prettyDate(d.date)}, ${d.city}: high ${d.hi}, low ${d.lo}${d.icon === "rain" ? ", rain" : ""}`}
-                  style={{ flex: "1 0 16px", position: "relative", border: "none", padding: 0, background: "none", borderRadius: 6, boxShadow: picked === i ? `0 0 0 2px ${C.ink}` : "none" }}>
-                  <span style={{ position: "absolute", left: 1, right: 1, borderRadius: 5, background: dayTone(d.hi), top: `${((top - d.hi) / span) * 88}%`, bottom: `${12 + ((d.lo - (top - span)) / span) * 88}%` }} />
-                  {d.icon === "rain" && <span style={{ position: "absolute", bottom: 1, left: "18%", right: "18%", height: 4, borderRadius: 2, background: RAIN_BLUE }} />}
-                </button>
-              ))}
+      {stops.length > 0 && (
+        <div style={{ fontFamily: F.sans }}>
+          <div style={{ fontSize: 13, color: C.soft }}>{past ? "The weather you had" : "Forecast"}</div>
+          {stops.map((u) => (
+            <div key={u.city} style={{ marginTop: 6, marginBottom: 14 }}>
+              {head(u)}
+              <div style={line}>
+                {past ? "It reached" : "Up to"} {u.max}° by day and {past ? "fell to" : "down to"} {u.min}° at night. {u.rainDays > 0 ? `Rain ${past ? "" : "likely "}on ${plural(u.rainDays, "day")}.` : past ? "No rain." : "No rain expected."}
+              </div>
+              {/* Seven across, so a longer stay reads like a calendar and no day
+                  is hidden off the side. */}
+              <ul aria-label={`Day by day in ${u.city}`} style={{ listStyle: "none", margin: "12px 0 0", padding: 0, display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", rowGap: 14, maxWidth: 520 }}>
+                {days.filter((d) => d.city === u.city).map((d) => {
+                  const [name, Icon, tone] = DAY_ICON[d.icon] || DAY_ICON.cloud;
+                  return (
+                    <li key={d.date} style={{ textAlign: "center", fontSize: 14, lineHeight: 1.35 }}>
+                      <div style={{ fontSize: 12, color: C.soft }}>{weekday(d.date)}</div>
+                      <div role="img" aria-label={name} style={{ display: "grid", placeItems: "center", height: 28 }}><Icon size={20} color={tone} aria-hidden="true" /></div>
+                      <div style={{ fontWeight: 600 }}>{d.hi}°</div>
+                      <div style={{ color: C.soft }}>{d.lo}°</div>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontFamily: F.sans, fontSize: 12, color: C.soft }}>
-            <span>{prettyDate(days[0].date)}</span><span>{prettyDate(days[days.length - 1].date)}</span>
-          </div>
-          <p aria-live="polite" style={{ ...note, margin: "8px 0 0" }}>
-            {day ? (
-              <><b style={{ color: C.ink }}>{prettyDate(day.date)}{cities > 1 ? `, ${day.city}` : ""}:</b> high {day.hi}°, low {day.lo}°{day.icon === "rain" ? (past ? ", rain" : ", rain likely") : ""}</>
-            ) : (
-              <>
-                {wet > 0 && <span aria-hidden="true" style={{ display: "inline-block", width: 14, height: 4, borderRadius: 2, background: RAIN_BLUE, marginRight: 6, verticalAlign: "middle" }} />}
-                {`${wet > 0 ? `Rain ${past ? "" : "likely "}on ${plural(wet, "day")}` : past ? "No rain" : "No rain expected"}. Tap a day for details.`}
-              </>
-            )}
-          </p>
-        </>
+          ))}
+        </div>
       )}
       {usual.length > 0 && (
-        <div style={{ marginTop: days.length ? 16 : 0, fontFamily: F.sans }}>
+        <div style={{ fontFamily: F.sans }}>
           <div style={{ fontSize: 13, color: C.soft }}>What to expect</div>
           {usual.map((u) => (
             <div key={u.city} style={{ marginTop: 8 }}>
-              <div style={{ fontFamily: F.disp, fontSize: 18, fontWeight: 700, lineHeight: 1.25 }}>{usual.length > 1 || days.length > 0 ? `${u.city}: ${u.feel}` : sentence(u.feel)}</div>
-              <div style={{ fontSize: 14, lineHeight: 1.5, color: C.ink, marginTop: 2 }}>
+              {head(u)}
+              <div style={line}>
                 Around {u.hi}° by day and {u.lo}° at night. {u.rainDays > 0 ? `Rain on about ${u.rainDays} of ${plural(u.days, "day")}.` : "Little or no rain."}
               </div>
               {u.min <= u.lo - 3 && <div style={{ fontSize: 13, lineHeight: 1.5, color: C.soft }}>Coldest nights near {u.min}°.</div>}
