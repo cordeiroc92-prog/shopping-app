@@ -60,14 +60,15 @@ const libStub = stub("libstub.mjs", `
     fetchLiked = noop, addLiked = noop, removeLiked = noop, adoptLocalLiked = noop,
     fetchTaste = noop, pushTaste = noop,
     fetchGarments = noop, addGarments = noop, updateGarment = noop,
-    deleteGarment = noop, adoptLocalGarments = noop;
+    deleteGarment = noop, adoptLocalGarments = noop,
+    fetchShares = async () => [], createShare = noop, updateShare = noop, deleteShare = noop, openShare = noop;
   export const newGarmentId = () => "g-test";
 `);
 
 let patched = source
   .replace(/from "@vercel\/analytics"/, `from "${analytics}"`)
   .replace(/from "\.\/lib\/supabase\.js"/, `from "${supabase}"`)
-  .replace(/from "\.\/lib\/(closet|trips|taste|garments)\.js"/g, `from "${libStub}"`)
+  .replace(/from "\.\/lib\/(closet|trips|taste|garments|shares)\.js"/g, `from "${libStub}"`)
   // The pure modules are real code, not stubs: point at the originals.
   .replace(/from "\.\/((?:data|engine)\/[\w-]+\.js)"/g, (_m, p) =>
     `from "${pathToFileURL(join(ROOT, "src", p)).href}"`)

@@ -3,13 +3,15 @@ import { track } from "@vercel/analytics";
 import { supabase, supabaseReady } from "./lib/supabase.js";
 import { fetchCloset, pushClosetDiff, adoptLocalCloset, fetchClosetPublic, pushClosetPublic } from "./lib/closet.js";
 import { fetchTrips, upsertTrip, deleteTrip, adoptLocalTrips } from "./lib/trips.js";
+import { fetchShares, createShare, updateShare, deleteShare, openShare } from "./lib/shares.js";
 import { fetchLiked, addLiked, removeLiked, adoptLocalLiked, fetchTaste, pushTaste } from "./lib/taste.js";
 import { newGarmentId, fetchGarments, addGarments, updateGarment, deleteGarment, adoptLocalGarments } from "./lib/garments.js";
 import { CATALOG, CLOSET_COLORS } from "./data/catalog.js";
 import { OCCASIONS, PLAN_GROUPS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, GARMENT_TYPES, OTHER_TYPES } from "./data/packing-rows.js";
 import { QUICK_PLACES } from "./data/places.js";
 import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
-import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor, mergeRows, tripForecast, typicalByCity, conditionsFrom, planAdds } from "./engine/packing.js";
+import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor, mergeRows, tripForecast, typicalByCity, feelOf, conditionsFrom, planAdds } from "./engine/packing.js";
+import { shareCopy, sameCopy } from "./engine/share.js";
 import { productRefFrom, pieceColor, closetMatchesFor, archetypeFor, ownedQuestions, ownershipByRow, searchTypes, garmentFromLink } from "./engine/wardrobe.js";
 import { matchPlaces, mergePlaces, suggestPlans, knowsPlace } from "./engine/places.js";
 import { scoreAgainstBoard, shopMatchesFor } from "./engine/scoring.js";
@@ -19,7 +21,7 @@ import {
   Bell, ChevronDown, Check,
   Sun, CloudSun, MapPin, Luggage, ChevronRight, ShoppingBag,
   Heart, ArrowLeft, Plane, Search,
-  RotateCcw, Compass, Lock, Globe,
+  RotateCcw, Compass,
 } from "lucide-react";
 
 /* ---------------------------------------------------
@@ -912,6 +914,7 @@ const OWNED_GROUPS = [
   { label: "Beach and sun", has: (t) => t.category === "swimwear" || ["sunglasses", "sun-hat"].includes(t.kind) },
   { label: "Shoes, bags and extras", has: () => true },
 ];
+const SHARE_ORDER = [...OWNED_GROUPS.map((g) => g.label), "Gear"];
 const PAIR_KINDS = ["sandals", "heeled-sandals", "sneakers", "ankle-boots", "hiking-boots", "flats", "gloves", "sunglasses", "earrings"];
 
 // "Yes, I have enough", whatever the number turns out to be.
@@ -1622,7 +1625,252 @@ function ItemSheet({ item, rec, own, options, matches, shopping, onShop, onAnswe
   );
 }
 
-function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, products = CATALOG, onNewTrip, onAddPhotos, onRemovePhoto, garments = [], startPlace = null, onStartPlaceUsed }) {
+/* ---------------------------------------------------
+   SHARING A TRIP
+   SharedTrip draws the trimmed copy and nothing else. The share screen shows it
+   as the preview and the public page shows it for real, so what someone checks
+   before sharing is what their friends get.
+--------------------------------------------------- */
+const monthName = (month) => {
+  const [y, m] = String(month || "").split("-").map(Number);
+  return y && m ? new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }) : "";
+};
+const shareUrl = (token) => `${window.location.origin}/t/${token}`;
+
+function SharedTrip({ trip }) {
+  const items = trip.items || [], weather = trip.weather || [], places = trip.places || [];
+  const plans = OCCASIONS.filter((o) => (trip.plans || []).includes(o.id)).map((o) => o.label);
+  const groups = [...new Set(items.map((i) => i.group))];
+  const unused = items.filter((i) => i.unused).length;
+  const when = trip.start && trip.end ? `${prettyDate(trip.start)} to ${prettyDate(trip.end)}` : monthName(trip.month);
+  const small = { fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.5, color: C.soft };
+  const by = trip.name ? (trip.past ? `Packed by ${trip.name}` : `${trip.name}'s packing list`) : trip.past ? "What I packed" : "What I'm packing";
+  return (
+    <article>
+      <p style={{ ...small, margin: 0 }}>{by}</p>
+      <h1 style={{ fontFamily: F.disp, fontWeight: 700, fontSize: 30, lineHeight: 1.08, letterSpacing: "-0.02em", margin: "2px 0 6px", overflowWrap: "anywhere" }}>{trip.title}</h1>
+      <p style={{ ...small, fontSize: 15, margin: 0 }}>{[when, trip.nights ? plural(trip.nights, "night") : ""].filter(Boolean).join(", ")}</p>
+      {places.length > 1 && <p style={{ ...small, margin: "4px 0 0" }}>{places.map((p) => p.split(",")[0]).join(", ")}</p>}
+      {plans.length > 0 && <p style={{ ...small, margin: "4px 0 0" }}>{sentence(plans.join(", ").toLowerCase())}</p>}
+
+      {weather.length > 0 && (
+        <section aria-label="Weather" style={{ background: C.wash, borderRadius: 18, padding: "14px 16px", marginTop: 16, display: "grid", gap: 10 }}>
+          {weather.map((w, i) => (
+            <div key={i}>
+              <div style={{ fontFamily: F.disp, fontSize: 17, fontWeight: 700, lineHeight: 1.25 }}>{weather.length > 1 ? `${w.city}: ${feelOf(w.hi, w.lo)}` : sentence(feelOf(w.hi, w.lo))}</div>
+              <div style={{ fontFamily: F.sans, fontSize: 14, lineHeight: 1.5, marginTop: 2 }}>
+                Around {w.hi}° by day and {w.lo}° at night. {w.rainDays > 0 ? `Rain on ${w.typical ? "about " : ""}${w.rainDays} of ${plural(w.days, "day")}.` : "Little or no rain."}
+              </div>
+            </div>
+          ))}
+          {weather.some((w) => w.typical) && <div style={{ ...small, fontSize: 13 }}>Based on last year's weather.</div>}
+        </section>
+      )}
+
+      {unused > 0 && <p style={{ fontFamily: F.sans, fontSize: 14, lineHeight: 1.5, margin: "16px 0 0" }}><b>{plural(unused, "item")}</b> never came out of the bag.</p>}
+      {groups.map((g) => (
+        <section key={g || "list"}>
+          <h2 style={{ fontFamily: F.disp, fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em", margin: "22px 0 6px" }}>{g || "Packing list"}</h2>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {items.filter((i) => i.group === g).map((i, n) => (
+              <li key={n} style={{ display: "flex", alignItems: "center", gap: 12, padding: "8px 0", borderTop: `1px solid ${C.line}`, fontFamily: F.sans }}>
+                <span aria-hidden="true" style={{ width: 40, height: 48, borderRadius: 10, overflow: "hidden", flexShrink: 0, background: C.wash, display: "grid", placeItems: "center", padding: 4, opacity: i.unused ? 0.45 : 1 }}>
+                  {i.kind ? <ProductVisual kind={i.kind} color={C.line} height="100%" radius={0} fit="contain" /> : <Luggage size={18} color={C.soft} />}
+                </span>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 15, fontWeight: 600, lineHeight: 1.3, overflowWrap: "anywhere" }}>{i.label}{i.qty > 1 && <span style={{ color: C.soft, fontWeight: 500 }}> ×{i.qty}</span>}</span>
+                  {i.unused && <span style={{ display: "block", fontSize: 12.5, color: C.soft, marginTop: 1 }}>Didn't use it</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {items.length === 0 && <p style={{ ...small, margin: "18px 0 0" }}>Nothing on this list yet.</p>}
+    </article>
+  );
+}
+
+// One on/off choice, with the reason it's off.
+function ShareChoice({ on, label, note, onToggle }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} className="focus-ring" onClick={onToggle}
+      style={{ width: "100%", minHeight: 60, display: "flex", alignItems: "center", gap: 12, padding: "10px 0", background: "none", border: "none", borderTop: `1px solid ${C.line}`, textAlign: "left", color: C.ink, fontFamily: F.sans }}>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ display: "block", fontSize: 15, fontWeight: 600 }}>{label}</span>
+        <span style={{ display: "block", fontSize: 13, lineHeight: 1.4, color: C.soft, marginTop: 1 }}>{note}</span>
+      </span>
+      <span aria-hidden="true" style={{ width: 46, height: 28, flexShrink: 0, borderRadius: 14, padding: 3, background: on ? C.ink : "#B9B4AB" }}>
+        <span style={{ display: "block", width: 22, height: 22, borderRadius: "50%", background: C.canvas, transform: on ? "translateX(18px)" : "none", transition: "transform .15s" }} />
+      </span>
+    </button>
+  );
+}
+
+// Copying can be blocked, so callers show the address as text too.
+function CopyLink({ token, style }) {
+  const [state, setState] = useState("");
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(shareUrl(token)); setState("Copied"); } catch { setState("Couldn't copy"); }
+    setTimeout(() => setState(""), 2000);
+  };
+  return <button type="button" className="focus-ring" onClick={copy} style={style}><span aria-live="polite">{state || "Copy link"}</span></button>;
+}
+
+/* share: the live link ({ token, payload }) or null. build(choices) gives the
+   copy. Nothing is public until "Create link", and nothing about a live link
+   changes until "Update link". */
+function ShareSheet({ share, build, waiting, signedIn, defaultName = "", onSave, onOff, onSignIn, onCopyText, onClose }) {
+  const [dates, setDates] = useState(!!share?.payload.start);
+  const [named, setNamed] = useState(!!share?.payload.name);
+  const [name, setName] = useState(share?.payload.name || defaultName);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const copy = build({ dates, name: named ? name : "" });
+  const stale = share && !waiting && !sameCopy(share.payload, copy);
+  const run = async (work, message) => {
+    setBusy(true); setError("");
+    try { await work(); } catch (err) { console.warn("[FLY] share failed", err); setError(message); }
+    setBusy(false);
+  };
+  const save = () => run(() => onSave(copy), share ? "Couldn't update the link. Check your connection and try again." : "Couldn't create the link. Check your connection and try again.");
+  const turnOff = () => {
+    if (window.confirm("Turn off this link? It stops working for everyone who has it. If you share this trip again, you'll get a new link.")) run(onOff, "Couldn't turn off the link, so it still works. Check your connection and try again.");
+  };
+  const send = () => navigator.share({ title: copy.title, url: shareUrl(share.token) }).catch(() => {}); // closing the menu isn't an error
+  const canSend = typeof navigator !== "undefined" && !!navigator.share;
+  const second = { ...STEP_BUTTON, background: C.canvas, color: C.ink, border: `1px solid ${C.line}` };
+  const small = { fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.5, color: C.soft };
+  const textButton = { background: "none", border: "none", minHeight: 44, padding: 0, fontFamily: F.sans, fontSize: 14, fontWeight: 600, color: C.ink, textDecoration: "underline", textUnderlineOffset: 3 };
+  return (
+    <StepSheet title="Share this trip" onClose={onClose} footer={
+      <>
+        {error && <p role="alert" style={{ fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.45, color: C.accent, margin: "0 0 10px" }}>{error}</p>}
+        {!signedIn ? (
+          <button type="button" className="focus-ring" onClick={onSignIn} style={STEP_BUTTON}>Sign in or create an account</button>
+        ) : !share || stale ? (
+          <button type="button" className="focus-ring" disabled={busy || waiting} onClick={save} style={{ ...STEP_BUTTON, opacity: busy || waiting ? 0.6 : 1 }}>
+            {waiting ? "Checking the forecast…" : busy ? "One moment…" : share ? "Update link" : "Create link"}
+          </button>
+        ) : (
+          <div style={{ display: "flex", gap: 10 }}>
+            {canSend && <button type="button" className="focus-ring" onClick={send} style={STEP_BUTTON}>Send link</button>}
+            <CopyLink token={share.token} style={canSend ? second : STEP_BUTTON} />
+          </div>
+        )}
+      </>
+    }>
+      <p style={{ ...small, fontSize: 15, margin: "8px 0 16px" }}>
+        {!signedIn ? "Sharing needs a free account, so you can turn the link off later from any device. Your trip will still be here."
+          : stale ? "Your link is on, but it doesn't show your latest changes yet."
+          : share ? "Your link is on. Anyone who has it can see what's below."
+          : "Only people with the link can see it. You can turn it off at any time."}
+      </p>
+      {signedIn && share && (
+        <div style={{ display: "flex", alignItems: "center", gap: 12, background: C.wash, borderRadius: 14, padding: "4px 14px", marginBottom: 16 }}>
+          <span style={{ flex: 1, minWidth: 0, fontFamily: F.sans, fontSize: 13, color: C.soft, overflowWrap: "anywhere", padding: "8px 0", userSelect: "all" }}>{shareUrl(share.token)}</span>
+          <button type="button" className="focus-ring" disabled={busy} onClick={turnOff} style={{ ...textButton, flexShrink: 0 }}>Turn off</button>
+        </div>
+      )}
+      {signedIn && (
+        <>
+          <ShareChoice on={named} label="Show my first name" note="Off, so nobody can tell whose trip it is" onToggle={() => setNamed(!named)} />
+          {named && (
+            <input className="focus-ring" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} autoComplete="given-name" aria-label="First name" placeholder="First name"
+              style={{ width: "100%", height: 48, border: `1px solid ${C.line}`, borderRadius: 12, padding: "0 14px", fontSize: 16, color: C.ink, background: C.canvas, marginBottom: 12 }} />
+          )}
+          <ShareChoice on={dates} label="Show exact dates" note={dates ? "People can tell when you're away from home" : "Off, so people see the month but not when you're away"} onToggle={() => setDates(!dates)} />
+        </>
+      )}
+      <h3 style={STEP_LABEL}>What people will see</h3>
+      <div style={{ border: `1px solid ${C.line}`, borderRadius: 18, padding: 16 }}><SharedTrip trip={copy} /></div>
+      <p style={{ ...small, margin: "14px 0 0" }}>
+        Always left out: your notes, what you own, your photos, items you typed in, documents, toiletries, underwear and medication.
+      </p>
+      <button type="button" className="focus-ring" onClick={onCopyText} style={{ ...textButton, marginTop: 6 }}>Copy the full list as text instead</button>
+    </StepSheet>
+  );
+}
+
+// The page behind a shared link. It stands alone: no tabs, no account, and
+// nothing about the visitor is read or saved.
+export function SharedTripPage({ token }) {
+  const [state, setState] = useState(token ? "loading" : "gone"); // loading | gone | failed | the copy
+  const load = useCallback(() => {
+    if (!token) return;
+    setState("loading");
+    openShare(token).then((trip) => setState(trip || "gone")).catch((err) => { console.warn("[FLY] shared trip", err); setState("failed"); });
+  }, [token]);
+  useEffect(load, [load]);
+  const trip = typeof state === "object" ? state : null;
+  useEffect(() => { document.title = trip ? `${trip.title}, a packing list | Feel Like You` : "Shared trip | Feel Like You"; }, [trip]);
+  const message = {
+    loading: ["Opening the trip…", ""],
+    gone: ["This link isn't available", "It may have been turned off, or part of the address is missing. Ask the person who sent it for a new one."],
+    failed: ["Couldn't open the trip", "Check your connection and try again."],
+  }[trip ? "" : state];
+  return (
+    <div style={{ fontFamily: FONT_BODY, minHeight: "100%", color: C.ink }}>
+      <style>{GLOBAL_STYLES}</style>
+      <div className="fly-page" style={{ background: C.canvas, minHeight: "100dvh", padding: "24px 20px 40px" }}>
+        <div style={{ maxWidth: 560, margin: "0 auto" }}>
+          <a href="/" className="focus-ring" aria-label="Feel Like You, home" style={{ display: "inline-block", marginBottom: 24 }}><Logo /></a>
+          <main>
+            {trip ? <SharedTrip trip={trip} /> : (
+              <div role="status">
+                <h1 style={{ fontFamily: F.disp, fontWeight: 700, fontSize: 28, lineHeight: 1.1, letterSpacing: "-0.02em", margin: "12px 0 8px" }}>{message[0]}</h1>
+                {message[1] && <p style={{ fontFamily: F.sans, fontSize: 15, lineHeight: 1.55, color: C.soft, margin: 0 }}>{message[1]}</p>}
+                {state === "failed" && <button type="button" className="focus-ring" onClick={load} style={{ ...ROW_ACTION, marginTop: 16 }}>Try again</button>}
+              </div>
+            )}
+          </main>
+          {state !== "loading" && (
+            <section style={{ background: C.wash, borderRadius: 18, padding: 18, marginTop: 32 }}>
+              <h2 style={{ fontFamily: F.disp, fontSize: 19, fontWeight: 700, letterSpacing: "-0.01em", margin: "0 0 4px" }}>Going somewhere?</h2>
+              <p style={{ fontFamily: F.sans, fontSize: 14.5, lineHeight: 1.5, color: C.soft, margin: "0 0 14px" }}>FLY checks the weather and builds a packing list from the clothes you already own.</p>
+              <a href="/" className="focus-ring" style={{ ...STEP_BUTTON, display: "grid", placeItems: "center", textDecoration: "none" }}>Plan your own trip</a>
+            </section>
+          )}
+          <p style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, margin: "24px 0 0" }}>
+            <a href="/privacy/" style={{ color: C.soft }}>Privacy</a>{"  ·  "}<a href="/contact/" style={{ color: C.soft }}>Report a problem</a>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Every live link in one place, under You.
+function SharedLinks({ shares, onOff }) {
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState("");
+  if (shares.length === 0) return null;
+  const turnOff = async (s) => {
+    if (!window.confirm(`Turn off the link to ${s.payload.title}? It stops working for everyone who has it.`)) return;
+    setBusy(s.token); setError("");
+    try { await onOff(s.client_id); } catch { setError("Couldn't turn off the link, so it still works. Check your connection and try again."); }
+    setBusy(null);
+  };
+  return (
+    <section aria-label="Links you've shared" style={{ marginBottom: 28 }}>
+      <h2 style={{ fontFamily: F.disp, fontSize: 19, fontWeight: 700, letterSpacing: "-0.01em", margin: "0 0 2px" }}>Links you've shared</h2>
+      <p style={{ fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.5, color: C.soft, margin: "0 0 8px" }}>Anyone with a link can see that trip's packing list.</p>
+      {error && <p role="alert" style={{ fontFamily: F.sans, fontSize: 13.5, color: C.accent, margin: "0 0 8px" }}>{error}</p>}
+      {shares.map((s) => (
+        <div key={s.token} style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "10px 0", borderTop: `1px solid ${C.line}`, fontFamily: F.sans }}>
+          <a href={shareUrl(s.token)} target="_blank" rel="noopener noreferrer" className="focus-ring" style={{ flex: "1 1 120px", minWidth: 0, color: C.ink, textDecoration: "none" }}>
+            <span style={{ display: "block", fontSize: 15, fontWeight: 600 }}>{s.payload.title}</span>
+            <span style={{ display: "block", fontSize: 13, color: C.soft }}>{monthName(s.payload.month)}</span>
+          </a>
+          <CopyLink token={s.token} style={ROW_ACTION} />
+          <button type="button" className="focus-ring" disabled={busy === s.token} onClick={() => turnOff(s)} style={ROW_ACTION}>Turn off</button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, products = CATALOG, onNewTrip, onAddPhotos, onRemovePhoto, garments = [], startPlace = null, onStartPlaceUsed, shares = [], signedIn = false, onShare, onUnshare, onSignIn }) {
   // Everyone starts on a blank canvas. A pre-filled sample trip read as
   // someone else's data — a 14-day Italy itinerary nobody asked for — and made
   // it unclear how to begin your own. The empty state explains the app instead.
@@ -1677,6 +1925,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   const [dnu, setDnu] = useState(saved?.dnu ?? []);
   const [reviewing, setReviewing] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [showShare, setShowShare] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showItinerary, setShowItinerary] = useState(!!startPlace);
   const [packFilter, setPackFilter] = useState("all"); // all | left | find
@@ -2079,7 +2328,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   // and a `trip` payload (the durable planner fields) so the trip can be
   // reopened and resumed. A deterministic cover gradient is picked from the
   // brand palette off the title so a given trip always looks the same.
-  const handleSaveTrip = useCallback(() => {
+  const buildSnap = () => {
     const id = savedTripId || `t-${Date.now().toString(36)}`;
     if (!savedTripId) setSavedTripId(id);
     const covers = [
@@ -2089,7 +2338,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     ];
     let h = 0;
     for (let i = 0; i < tripTitle.length; i++) h = (h * 31 + tripTitle.charCodeAt(i)) >>> 0;
-    const snap = {
+    return {
       id,
       title: tripTitle,
       cities: timeline.map((t) => t.label),
@@ -2105,10 +2354,29 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
       // hot trips.
       trip: { startDate, endDate, countries, legs, suggested, other, manualSplit, conditions, tripDays, occasions, extras, dnu },
     };
-    onSaveTrip && onSaveTrip(snap);
+  };
+
+  // What a shared link shows: this list, trimmed by shareCopy.
+  const share = shares.find((x) => x.client_id === savedTripId) || null;
+  const buildShare = (choices) => shareCopy({
+    title: tripTitle,
+    places: timeline.map((t) => (t.kind === "country" ? t.label : `${t.label}, ${t.country}`)),
+    startDate, endDate, nights: tripDays, occasions, days: forecast.days, ended: tripEnded, dnu,
+    rows: visibleSuggested.map((item) => ({
+      item, qty: neededFor(item), group: item.category ? OWNED_GROUPS.find((g) => g.has(item)).label : "Gear",
+    })).sort((a, b) => SHARE_ORDER.indexOf(a.group) - SHARE_ORDER.indexOf(b.group)),
+    extras: extraPieces,
+  }, choices);
+
+  const handleSaveTrip = () => {
+    // Saving keeps a live link up to date, with the same choices as before. Not
+    // while the forecast is missing: the list would be wrong without it.
+    const live = share && !forecast.loading && forecast.failed.length === 0
+      ? buildShare({ name: share.payload.name, dates: !!share.payload.start }) : null;
+    onSaveTrip && onSaveTrip(buildSnap(), live);
     setJustSaved(true);
     setTimeout(() => setJustSaved(false), 2200);
-  }, [savedTripId, tripTitle, timeline, tripDays, startDate, endDate, countries, legs, suggested, other, manualSplit, conditions, occasions, extras, dnu, onSaveTrip]);
+  };
 
   return (
     <div>
@@ -2124,7 +2392,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
               </button>
             )}
             <span style={{ flex: 1 }} />
-            <button type="button" className="focus-ring" onClick={() => setShowExport(true)} style={ROW_ACTION}>Copy list</button>
+            <button type="button" className="focus-ring" onClick={() => setShowShare(true)} style={ROW_ACTION}>{share ? "Shared" : "Share"}</button>
             <button type="button" className="focus-ring" onClick={handleSaveTrip} style={{ ...ROW_ACTION, background: C.ink, borderColor: C.ink, color: C.canvas, gap: 5 }}>
               {justSaved ? <><Check size={14} /> Saved</> : savedTripId ? "Update" : "Save"}
             </button>
@@ -2532,6 +2800,21 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
       {/* The export. Plain text, not an image: the posts that do this well use a
           spreadsheet, and text pastes into Reddit, Notes or a message without
           anyone needing an account. */}
+      {showShare && (
+        <ShareSheet
+          share={share}
+          build={buildShare}
+          waiting={forecast.loading}
+          signedIn={signedIn}
+          defaultName={shares.find((x) => x.payload.name)?.payload.name}
+          onSave={(copy) => onShare(buildSnap(), copy)}
+          onOff={() => onUnshare(savedTripId)}
+          onSignIn={onSignIn}
+          onCopyText={() => { setShowShare(false); setShowExport(true); }}
+          onClose={() => setShowShare(false)}
+        />
+      )}
+
       {showExport && (() => {
         const text = buildExport();
         return (
@@ -3901,7 +4184,7 @@ function FeedScreen({ liked, setLiked, savedTrips = [], focusKind = null, onClea
 // Rendered once per tab. `mode` decides which of the three surfaces this is —
 // Trips, Closet, or You — so each bottom-nav tab lands on its own screen with
 // its own header instead of three tabs showing the same profile page.
-function ShelfScreen({ liked, savedTrips = [], onOpenSavedTrip, onRemoveSavedTrip, onTripNote, onNewTrip, wardrobe = [], setWardrobe, closetPublic = false, setClosetPublic, onGoTo, mode = "trips", onAddPhotos, onRemovePhoto, query = "", products = CATALOG, authEmail = null, onSignIn, onSignOut }) {
+function ShelfScreen({ liked, savedTrips = [], onOpenSavedTrip, onRemoveSavedTrip, onTripNote, onNewTrip, wardrobe = [], setWardrobe, onGoTo, mode = "trips", onAddPhotos, onRemovePhoto, query = "", products = CATALOG, authEmail = null, onSignIn, onSignOut, shares = [], onUnshare }) {
   // On the You tab the three counters are a real segmented control — their own
   // page, showing their trips first. Trips and Closet tabs are single-purpose,
   // so they just take the section from `mode`.
@@ -4042,6 +4325,7 @@ function ShelfScreen({ liked, savedTrips = [], onOpenSavedTrip, onRemoveSavedTri
           </div>
         )}
 
+        {mode === "you" && section === "trips" && <SharedLinks shares={shares} onOff={onUnshare} />}
         {section === "trips" ? (
           myTrips.length === 0 ? (
             <EmptyState
@@ -4059,8 +4343,6 @@ function ShelfScreen({ liked, savedTrips = [], onOpenSavedTrip, onRemoveSavedTri
         ) : section === "closet" ? (
           <ClosetSection
             wardrobe={wardrobe}
-            closetPublic={closetPublic}
-            setClosetPublic={setClosetPublic}
             onEdit={openCloset}
             onAddPhotos={onAddPhotos}
             onRemovePhoto={onRemovePhoto}
@@ -4110,8 +4392,7 @@ function ShelfScreen({ liked, savedTrips = [], onOpenSavedTrip, onRemoveSavedTri
   );
 }
 
-// The closet as it appears on the profile: a privacy toggle (keep it to
-// yourself or show it on your public profile) and the owned pieces grouped by
+// The closet as it appears on the profile: the owned pieces grouped by
 // category, with one button back into the same setup/edit flow used in trip
 // planning. Read-only here — all editing happens through the shared modals.
 // Photo controls for a closet tile. Two things were wrong with the first
@@ -4224,7 +4505,7 @@ function PhotoStrip({ piece, onRemovePhoto }) {
   );
 }
 
-function ClosetSection({ wardrobe, closetPublic, setClosetPublic, onEdit, onAddPhotos, onRemovePhoto, query = "" }) {
+function ClosetSection({ wardrobe, onEdit, onAddPhotos, onRemovePhoto, query = "" }) {
   const totalPieces = wardrobe.reduce((s, w) => s + (w.qty || 0), 0);
   const q = query.trim().toLowerCase();
   const matches = (w) =>
@@ -4245,39 +4526,6 @@ function ClosetSection({ wardrobe, closetPublic, setClosetPublic, onEdit, onAddP
           <button className="focus-ring" onClick={onEdit} style={{ ...CHIP, cursor: "pointer" }}>
             View &amp; edit
           </button>
-        </div>
-      )}
-
-      {wardrobe.length > 0 && setClosetPublic && (
-        <div style={{ display: "flex", gap: 8, marginBottom: 22 }}>
-          {[
-            { pub: false, Icon: Lock, label: "Just for me", hint: "Only you can see this" },
-            { pub: true, Icon: Globe, label: "Public", hint: "Shown on your profile" },
-          ].map(({ pub, Icon, label, hint }) => {
-            const active = closetPublic === pub;
-            return (
-              <button
-                key={label}
-                className="focus-ring"
-                onClick={() => setClosetPublic(pub)}
-                title={hint}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 7,
-                  padding: "8px 14px",
-                  borderRadius: 0,
-                  border: "1px solid " + (active ? "#171512" : "#ECEAE6"),
-                  background: active ? "#171512" : "transparent",
-                  color: active ? "#FFFFFF" : "#8C8880",
-                  fontSize: 13,
-                  fontWeight: active ? 500 : 400,
-                }}
-              >
-                <Icon size={13} /> {label}
-              </button>
-            );
-          })}
         </div>
       )}
 
@@ -4395,6 +4643,10 @@ const PRIVACY_SECTIONS = [
   {
     heading: "Affiliate links",
     body: "Product links in FLY are affiliate links. If you buy something after clicking one, we may earn a small commission from the retailer. It costs you nothing extra, and it's how FLY stays free to use.",
+  },
+  {
+    heading: "Sharing a trip",
+    body: "Trips are private unless you share one. Sharing makes a separate copy of the packing list that anyone with its link can open. It leaves out your email, notes, closet, documents and medication, and shows your first name or exact dates only if you turn them on. You can turn a link off at any time, but we can't recall anything someone has already copied from it.",
   },
   {
     heading: "Third parties",
@@ -4966,6 +5218,7 @@ export default function App() {
     setWardrobe([]);
     setClosetPublic(false);
     setSavedTrips([]);
+    setShares([]);
     try {
       localStorage.removeItem(CLOSET_STORE_KEY);
       localStorage.removeItem(SAVED_TRIPS_KEY);
@@ -5277,6 +5530,14 @@ export default function App() {
     })();
     return () => { cancelled = true; };
   }, [cloudCloset, userId]);
+  // Links to shared trips. They only exist in the cloud, so a guest has none.
+  const [shares, setShares] = useState([]);
+  useEffect(() => {
+    if (!cloudCloset) { setShares([]); return; }
+    let cancelled = false;
+    fetchShares(userId).then((list) => { if (!cancelled) setShares(list); }).catch((err) => console.warn("[FLY] links load failed", err));
+    return () => { cancelled = true; };
+  }, [cloudCloset, userId]);
   const [plannerKey, setPlannerKey] = useState(0);
   useEffect(() => {
     try {
@@ -5411,33 +5672,55 @@ export default function App() {
     }
   }, [savedTrips, cloudCloset, userId]);
 
-  const handleSaveTrip = useCallback((snap) => {
+  const putTrip = (snap) => setSavedTrips((list) =>
+    list.some((t) => t.id === snap.id) ? list.map((t) => (t.id === snap.id ? snap : t)) : [snap, ...list]);
+  // `row` is null when the link is off.
+  const putShare = (tripId, row) => setShares((list) => {
+    const rest = list.filter((x) => x.client_id !== tripId);
+    return row ? [...rest, row] : rest;
+  });
+
+  // `live` is the new copy for this trip's link, when it has one.
+  const handleSaveTrip = useCallback((snap, live) => {
     fly("trip_save", { stops: (snap.cities || []).length });
     if (cloudCloset) {
-      upsertTrip(userId, snap).catch((err) => {
+      upsertTrip(userId, snap).then(async () => {
+        if (!live) return;
+        try { putShare(snap.id, await updateShare(userId, snap.id, live)); }
+        catch (err) {
+          console.warn("[FLY] link update failed", err);
+          setToast("Trip saved, but its link still shows the old list.");
+          setTimeout(() => setToast(null), 3600);
+        }
+      }).catch((err) => {
         console.warn("[FLY] trip save failed", err);
         setToast("Couldn't save that trip — check your connection.");
         setTimeout(() => setToast(null), 3600);
       });
     }
-    setSavedTrips((list) => {
-      const i = list.findIndex((t) => t.id === snap.id);
-      if (i >= 0) {
-        const copy = [...list];
-        copy[i] = snap;
-        return copy;
-      }
-      return [snap, ...list];
-    });
+    putTrip(snap);
     setToast("Trip saved to your You tab");
     setTimeout(() => setToast(null), 2600);
   }, [cloudCloset, userId]);
+
+  // Sharing saves the trip first: the database only shares a trip it has.
+  const handleShare = useCallback(async (snap, copy) => {
+    await upsertTrip(userId, snap);
+    putTrip(snap);
+    putShare(snap.id, await createShare(userId, snap.id, copy));
+    fly("trip_share");
+  }, [userId]);
+  const handleUnshare = useCallback(async (tripId) => {
+    await deleteShare(userId, tripId);
+    putShare(tripId, null);
+  }, [userId]);
 
   const handleRemoveSavedTrip = useCallback((id) => {
     if (cloudCloset) {
       deleteTrip(userId, id).catch((err) => console.warn("[FLY] trip delete failed", err));
     }
     setSavedTrips((list) => list.filter((t) => t.id !== id));
+    putShare(id, null); // the database turns the link off with the trip
   }, [cloudCloset, userId]);
 
   // Reopen a saved trip: drop its snapshot into the in-progress slot the planner
@@ -5614,7 +5897,7 @@ export default function App() {
         />
       ) : tab === "trips" ? (
         // Trip planning, itinerary and the packing list all live here.
-        <TripPlannerScreen key={plannerKey} pins={pins} wardrobe={wardrobe} setWardrobe={saveWardrobe} onSaveTrip={handleSaveTrip} onFindIt={handleFindIt} products={allProducts} onNewTrip={handleNewTrip} onAddPhotos={handleAddPiecePhotos} onRemovePhoto={handleRemovePiecePhoto} garments={garments} startPlace={startPlace} onStartPlaceUsed={() => setStartPlace(null)} />
+        <TripPlannerScreen key={plannerKey} pins={pins} wardrobe={wardrobe} setWardrobe={saveWardrobe} onSaveTrip={handleSaveTrip} onFindIt={handleFindIt} products={allProducts} onNewTrip={handleNewTrip} onAddPhotos={handleAddPiecePhotos} onRemovePhoto={handleRemovePiecePhoto} garments={garments} startPlace={startPlace} onStartPlaceUsed={() => setStartPlace(null)} shares={shares} signedIn={cloudCloset} onShare={handleShare} onUnshare={handleUnshare} onSignIn={handleShowSignIn} />
       ) : tab === "closet" ? (
         <ClosetScreen
           garments={garments}
@@ -5652,8 +5935,6 @@ export default function App() {
           onGoTo={goToTab}
           wardrobe={wardrobe}
           setWardrobe={saveWardrobe}
-          closetPublic={closetPublic}
-          setClosetPublic={setClosetPublic}
           onAddPhotos={handleAddPiecePhotos}
           onRemovePhoto={handleRemovePiecePhoto}
           query={tab === "closet" ? searchQuery : ""}
@@ -5661,6 +5942,8 @@ export default function App() {
           authEmail={signedInEmail}
           onSignIn={handleShowSignIn}
           onSignOut={handleSignOut}
+          shares={shares}
+          onUnshare={handleUnshare}
         />
       )}
 

@@ -86,7 +86,8 @@ const libStub = stub("libstub.mjs", `
     fetchLiked = noop, addLiked = noop, removeLiked = noop, adoptLocalLiked = noop,
     fetchTaste = noop, pushTaste = noop,
     fetchGarments = noop, addGarments = noop, updateGarment = noop,
-    deleteGarment = noop, adoptLocalGarments = noop;
+    deleteGarment = noop, adoptLocalGarments = noop,
+    fetchShares = async () => [], createShare = noop, updateShare = noop, deleteShare = noop, openShare = noop;
   export const newGarmentId = () => "g-test";
 `);
 
@@ -97,7 +98,7 @@ const srcUrl = (p) => pathToFileURL(join(ROOT, "src", p)).href;
 let patched = source
   .replace(/from "@vercel\/analytics"/, `from "${analytics}"`)
   .replace(/from "\.\/lib\/supabase\.js"/, `from "${supabase}"`)
-  .replace(/from "\.\/lib\/(closet|trips|taste|garments)\.js"/g, `from "${libStub}"`)
+  .replace(/from "\.\/lib\/(closet|trips|taste|garments|shares)\.js"/g, `from "${libStub}"`)
   // The pure modules are real code, not stubs: point at the originals, so App
   // and the assertions below share one instance of each.
   .replace(/from "\.\/((?:data|engine)\/[\w-]+\.js)"/g, (_m, p) => `from "${srcUrl(p)}"`)
@@ -110,7 +111,7 @@ let patched = source
 // functions and data tables are imported from their own modules below.
 patched += `
 export { MatchCard, ShopTheLook, FeedScreen, ShelfScreen, ClosetScreen, TripPlannerScreen,
-         Gateway, SetNewPassword, GarmentDetail, AddByLink, LinkResult, PackRow, ItemSheet, WeatherStrip, TABS, C };
+         Gateway, SetNewPassword, GarmentDetail, AddByLink, LinkResult, PackRow, ItemSheet, WeatherStrip, SharedTrip, ShareSheet, SharedLinks, TABS, C };
 `;
 
 const { transform } = await import("esbuild");
@@ -134,6 +135,7 @@ const A = {
   ...(await import(srcUrl("engine/places.js"))),
   ...(await import(srcUrl("engine/wardrobe.js"))),
   ...(await import(srcUrl("engine/scoring.js"))),
+  ...(await import(srcUrl("engine/share.js"))),
   ...(await import(srcUrl("engine/api.js"))),
 };
 const render = (Comp, props = {}) => renderToStaticMarkup(React.createElement(Comp, props));
@@ -947,6 +949,61 @@ check("every destination has plans that exist", () => {
   eq(A.DESTINATIONS.filter((d) => d.plans.length < 3 || d.plans.some((p) => !ids.includes(p))).map((d) => d.name), []);
   eq(A.DESTINATIONS.filter((d) => !d.coastal && d.plans[0] === "beach").map((d) => d.name), [], "inland, but known for its beach");
   for (const d of A.DESTINATIONS) for (const m of ["01", "04", "07", "10"]) ok(A.suggestPlans([d], `2027-${m}-10`, `2027-${m}-12`).length >= 4, `${d.name} in month ${m}`);
+});
+const SECRET = "PRIVATE-7391";
+const shareable = {
+  title: "Vienna", places: ["Vienna, Austria"], startDate: "2027-07-10", endDate: "2027-07-15", nights: 5, occasions: ["hiking"], ended: true,
+  days: [{ city: "Vienna", hi: 24, lo: 14, icon: "rain", date: "2027-07-10" }, { city: "Vienna", hi: 26, lo: 16, icon: "sun", date: "2027-07-11" }],
+  rows: [...A.STARTER_SUGGESTED, { id: "custom-1", label: SECRET, category: null }].map((item) => ({ item: { ...item, pieces: [SECRET], haveQty: 77, packed: true }, qty: 2, group: "Clothes" })),
+  extras: [{ id: "g1", kind: "blouse", name: SECRET, photo: SECRET }, { id: "g2", name: SECRET }], dnu: ["s1", "g1"], notes: SECRET,
+};
+check("a shared copy leaves out everything personal", () => {
+  const copy = A.shareCopy(shareable), text = JSON.stringify(copy);
+  ok(!text.includes(SECRET) && !text.includes("77"), "something private got out");
+  for (const word of [/underwear/i, /medicine/i, /passport/i, /laptop/i, /sleepwear/i, /sunscreen/i, /repellent/i, /"pieces"/, /"packed"/]) ok(!word.test(text), `it includes ${word}`);
+  ok(!/2027-07-1/.test(text) && copy.month === "2027-07" && !("name" in copy), "dates or a name went out without being turned on");
+  const more = A.shareCopy(shareable, { name: "  Maya ", dates: true });
+  eq([more.name, more.start, more.end], ["Maya", "2027-07-10", "2027-07-15"]);
+});
+check("a shared copy only uses fields the database accepts", () => {
+  const sql = readFileSync(join(ROOT, "supabase", "006_trip_shares.sql"), "utf8");
+  const allowed = (re) => sql.match(re)[1].split(",").map((x) => x.trim().replace(/'/g, ""));
+  const copy = A.shareCopy(shareable, { name: "Maya", dates: true });
+  const extra = (o, list) => Object.keys(o).filter((k) => !list.includes(k));
+  eq(extra(copy, allowed(/\(p - array\[([^\]]+)\]/)), []);
+  eq(copy.items.flatMap((i) => extra(i, allowed(/'items', array\[([^\]]+)\]/))), []);
+  eq(copy.weather.flatMap((w) => extra(w, allowed(/'weather', array\[([^\]]+)\]/))), []);
+  eq(A.SHARED_GEAR.filter((id) => !A.STARTER_SUGGESTED.some((r) => r.id === id)), [], "gear that doesn't exist");
+});
+check("a shared trip shows the list and what went unused", () => {
+  const html = render(A.SharedTrip, { trip: A.shareCopy(shareable, { name: "Maya" }) });
+  ok(/Packed by Maya/.test(html) && /July 2027, 5 nights/.test(html) && /Warm days, mild nights/.test(html) && /Hiking boots/.test(html));
+  ok(/Didn(&#x27;|')t use it/.test(html) && /2 items/.test(html), "unused items aren't marked");
+  ok(!/href=/.test(html), "a shared trip shouldn't sell anything");
+  ok(!/unused/.test(JSON.stringify(A.shareCopy({ ...shareable, ended: false }))), "marked unused before the trip is over");
+  render(A.SharedTrip, { trip: { title: "Bare", items: [] } });
+});
+check("the share screen is private until a link is made", () => {
+  const base = { build: (c) => A.shareCopy(shareable, c), onSave() {}, onOff() {}, onSignIn() {}, onCopyText() {}, onClose() {} };
+  const before = globalThis.window; globalThis.window = { location: { origin: "https://x.test" } };
+  try {
+    ok(/Sign in or create an account/.test(render(A.ShareSheet, base)) && !/Create link/.test(render(A.ShareSheet, base)), "a guest can't turn a link off later");
+    const off = render(A.ShareSheet, { ...base, signedIn: true });
+    ok(/Create link/.test(off) && !/x\.test\/t\//.test(off) && (off.match(/aria-checked="false"/g) || []).length === 2, "name and dates must start off");
+    ok(/Checking the forecast/.test(render(A.ShareSheet, { ...base, signedIn: true, waiting: true })), "sharing a list the forecast hasn't shaped yet");
+    const live = { token: "a".repeat(32), client_id: "t1", payload: A.shareCopy(shareable) };
+    const on = render(A.ShareSheet, { ...base, signedIn: true, share: live });
+    ok(/Turn off/.test(on) && /Copy link/.test(on) && !/Update link/.test(on));
+    ok(/Update link/.test(render(A.ShareSheet, { ...base, signedIn: true, share: { ...live, payload: { ...live.payload, title: "Old" } } })), "a stale link looks up to date");
+    ok(/Vienna/.test(render(A.SharedLinks, { shares: [live], onOff() {} })) && render(A.SharedLinks, { shares: [], onOff() {} }) === "");
+  } finally { globalThis.window = before; }
+});
+check("a shared link's address is read strictly and kept out of analytics", () => {
+  const t = "0123456789abcdef".repeat(2);
+  eq([A.sharedTokenFrom("/"), A.sharedTokenFrom("/about/"), A.sharedTokenFrom(`/t/${t}`), A.sharedTokenFrom(`/t/${t}/`), A.sharedTokenFrom("/t/nope")], [null, null, t, t, ""]);
+  eq(A.hideToken(`https://x.test/t/${t}?a=1`), "https://x.test/t/shared?a=1");
+  ok(/beforeSend=\{[^}]*\{[^}]*hideToken\(event\.url\)/.test(readFileSync(join(ROOT, "src", "main.jsx"), "utf8")), "analytics would receive the link");
+  ok(/noindex/.test(readFileSync(join(ROOT, "vercel.json"), "utf8")), "search engines could list shared trips");
 });
 check("the four tabs are intact", () => {
   eq(A.TABS.map((t) => t.id), ["trips", "feed", "closet", "shelf"], "tab order");

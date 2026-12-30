@@ -210,16 +210,18 @@ export function tripForecast(segments) {
 // Far-off weather in words, one entry per stop. Last year's individual days say
 // nothing about this year's, so only averages and extremes are worth showing.
 const feels = (t) => (t >= 28 ? "hot" : t >= 22 ? "warm" : t >= 15 ? "mild" : t >= 8 ? "cool" : t >= 1 ? "cold" : "freezing");
-export function typicalByCity(days) {
+export const feelOf = (hi, lo) => `${feels(hi)} days, ${feels(lo)} nights`;
+export const typicalByCity = (days) => weatherByCity(days.filter((d) => d.typical));
+export function weatherByCity(days) {
   const cities = new Map();
-  days.filter((d) => d.typical).forEach((d) => cities.set(d.city, [...(cities.get(d.city) || []), d]));
+  days.forEach((d) => cities.set(d.city, [...(cities.get(d.city) || []), d]));
   const avg = (list) => Math.round(list.reduce((a, b) => a + b, 0) / list.length);
   return [...cities].map(([city, list]) => {
     const hi = avg(list.map((d) => d.hi)), lo = avg(list.map((d) => d.lo));
     return {
       city, hi, lo, days: list.length, rainDays: list.filter((d) => d.icon === "rain").length,
       max: Math.max(...list.map((d) => d.hi)), min: Math.min(...list.map((d) => d.lo)),
-      feel: `${feels(hi)} days, ${feels(lo)} nights`,
+      typical: list.every((d) => !!d.typical), feel: feelOf(hi, lo),
     };
   });
 }
