@@ -1433,7 +1433,7 @@ function WeatherStrip({ forecast, past, onRetry, onAddCity }) {
               </div>
               {/* Seven across, so a longer stay reads like a calendar and no day
                   is hidden off the side. */}
-              <ul aria-label={`Day by day in ${u.city}`} style={{ listStyle: "none", margin: "12px 0 0", padding: 0, display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", rowGap: 14, maxWidth: 520 }}>
+              <ul aria-label={`Day by day in ${u.city}`} style={{ listStyle: "none", margin: "12px 0 0", padding: 0, display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", rowGap: 14 }}>
                 {days.filter((d) => d.city === u.city).map((d) => {
                   const [name, Icon, tone] = DAY_ICON[d.icon] || DAY_ICON.cloud;
                   return (
