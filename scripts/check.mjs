@@ -927,6 +927,27 @@ check("reopening a trip keeps what you chose, and gains new rows", () => {
   eq(A.mergeRows(saved, A.STARTER_SUGGESTED, true).map((r) => r.id), ["s1", "s3"], "a finished trip gained things she never took");
 });
 
+const suggestFor = (names, start, end = start) => A.suggestPlans(names.map((n) => A.DESTINATIONS.find((d) => d.name === n)), start, end);
+check("plans are suggested by place and season", () => {
+  eq(suggestFor(["Bali"], "2027-01-10").slice(0, 3), ["beach", "sites", "watersports"]);
+  eq(suggestFor(["Innsbruck"], "2027-02-10")[0], "snow"); ok(!suggestFor(["Innsbruck"], "2027-07-10").includes("snow"), "skiing in July");
+  eq(suggestFor(["Innsbruck"], "2027-07-10")[0], "hiking");
+  eq([suggestFor(["Queenstown"], "2027-07-10")[0], suggestFor(["Queenstown"], "2027-01-10").includes("snow")], ["snow", false], "seasons flip in the south");
+  ok(!suggestFor(["Mykonos"], "2027-01-10").includes("beach") && suggestFor(["Mykonos"], "2027-07-10")[0] === "beach", "beach days in a Greek January");
+  const two = suggestFor(["Vienna", "Mykonos"], "2027-07-01", "2027-07-14");
+  ok(two.includes("walking") && two.includes("beach") && two.length <= 6, "both stops count");
+  const unknown = A.suggestPlans([{ lat: 49.6, lon: 34.5, countryCode: "ua", coastal: true }], "2027-07-01", "2027-07-05");
+  ok(unknown.length === 5 && !unknown.includes("beach"), "a guess about somewhere FLY doesn't know");
+  eq([A.knowsPlace({ lat: 49.6, lon: 34.5, countryCode: "ua" }), A.knowsPlace(A.DESTINATIONS[0])], [false, true], "claims to know what's popular there");
+  const greece = A.suggestPlans([{ lat: 39, lon: 22, countryCode: "gr", whole: true }], "2027-07-01", "2027-07-05");
+  eq(greece[0], "beach", "a whole country");
+});
+check("every destination has plans that exist", () => {
+  const ids = A.OCCASIONS.map((o) => o.id);
+  eq(A.DESTINATIONS.filter((d) => d.plans.length < 3 || d.plans.some((p) => !ids.includes(p))).map((d) => d.name), []);
+  eq(A.DESTINATIONS.filter((d) => !d.coastal && d.plans[0] === "beach").map((d) => d.name), [], "inland, but known for its beach");
+  for (const d of A.DESTINATIONS) for (const m of ["01", "04", "07", "10"]) ok(A.suggestPlans([d], `2027-${m}-10`, `2027-${m}-12`).length >= 4, `${d.name} in month ${m}`);
+});
 check("the four tabs are intact", () => {
   eq(A.TABS.map((t) => t.id), ["trips", "feed", "closet", "shelf"], "tab order");
 });

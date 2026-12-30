@@ -50,3 +50,58 @@ export function mergePlaces(query, popular, found) {
   const exact = (p) => plain(p.name) === q;
   return [...popular, ...rest.filter(exact), ...rest.filter((p) => !exact(p))];
 }
+
+// Rough seasons, from the month and how far from the equator a place is.
+const inMonths = (lat, months, m) => months.includes(lat >= 0 ? m : ((m + 5) % 12) + 1);
+const isWinter = (lat, m) => Math.abs(lat) >= 35 && inMonths(lat, [11, 12, 1, 2, 3], m);
+const isSkiing = (lat, m) => inMonths(lat, [12, 1, 2, 3, 4], m);
+const isSwimming = (lat, m) => Math.abs(lat) < 30 || inMonths(lat, [5, 6, 7, 8, 9, 10], m);
+const WARM_ONLY = ["beach", "watersports"], MILD_ONLY = ["camping", "cycling", "festival"];
+
+// The destination on FLY's list at (or within about 30 km of) a stop.
+const nearest = ({ lat, lon, countryCode }) =>
+  DESTINATIONS.map((d) => [Math.hypot(d.lat - lat, (d.lon - lon) * Math.cos((lat * Math.PI) / 180)), d])
+    .filter(([far, d]) => far < 0.3 && (!countryCode || d.countryCode === countryCode)).sort((a, b) => a[0] - b[0])[0]?.[1];
+
+// Whether suggestions for a stop are about that place, or just general ones.
+export const knowsPlace = (stop) => stop.lat != null &&
+  (stop.whole ? DESTINATIONS.some((d) => d.countryCode === stop.countryCode) : !!nearest(stop));
+
+// What people do at one place in these months, most typical first.
+function plansAt(stop, months) {
+  const { lat, countryCode, whole } = stop;
+  let plans = nearest(stop)?.plans || [];
+  if (whole) {
+    // A whole country: whatever its places have most in common.
+    const score = new Map();
+    DESTINATIONS.filter((d) => d.countryCode === countryCode)
+      .forEach((d) => d.plans.forEach((p, i) => score.set(p, (score.get(p) || 0) + 6 - i)));
+    plans = [...score].sort((a, b) => b[1] - a[1]).map(([p]) => p);
+  }
+  const winter = months.every((m) => isWinter(lat, m));
+  const fits = plans.filter((p) =>
+    p === "snow" ? months.some((m) => isSkiing(lat, m))
+    : WARM_ONLY.includes(p) ? months.some((m) => isSwimming(lat, m))
+    : !(winter && MILD_ONLY.includes(p)));
+  // Skiing leads in season; hiking drops back when the trails are frozen.
+  const place = (p) => (p === "snow" ? -1 : winter && p === "hiking" ? 1 : 0);
+  return fits.sort((a, b) => place(a) - place(b));
+}
+
+/* The plans worth offering first for a trip. Only a suggestion: nothing is
+   chosen for anyone, and every other plan stays one tap away.
+   stops: [{ lat, lon, countryCode, whole }]. Several stops take turns, so each
+   gets its most typical plans in. Somewhere FLY doesn't know gets plans that
+   suit most trips; never the beach, because the places service calls inland
+   cities coastal. */
+export function suggestPlans(stops, start, end, limit = 6) {
+  const first = Number(start.slice(5, 7)), last = Number(end.slice(5, 7));
+  const months = [first];
+  while (months.at(-1) !== last && months.length < 12) months.push((months.at(-1) % 12) + 1);
+  const lists = stops.filter((s) => s.lat != null).map((s) => plansAt(s, months));
+  const out = new Set();
+  for (let i = 0; i < 8; i++) for (const l of lists) if (l[i]) out.add(l[i]);
+  if (stops.length === 0) out.add("beach");
+  if (out.size < 5) for (const p of ["walking", "dinners", "nights", "pool", "hiking"]) if (out.size < 5) out.add(p);
+  return [...out].slice(0, limit);
+}

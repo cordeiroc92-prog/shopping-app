@@ -11,7 +11,7 @@ import { QUICK_PLACES } from "./data/places.js";
 import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
 import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor, mergeRows, tripForecast, typicalByCity, conditionsFrom, planAdds } from "./engine/packing.js";
 import { productRefFrom, pieceColor, closetMatchesFor, archetypeFor, ownedQuestions, ownershipByRow, searchTypes, garmentFromLink } from "./engine/wardrobe.js";
-import { matchPlaces, mergePlaces } from "./engine/places.js";
+import { matchPlaces, mergePlaces, suggestPlans, knowsPlace } from "./engine/places.js";
 import { scoreAgainstBoard, shopMatchesFor } from "./engine/scoring.js";
 import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetween, prettyDate, localToday, monthPage, shiftMonth, pickTripDay, garmentPhotoSrc, unfurlLink } from "./engine/api.js";
 import {
@@ -629,32 +629,50 @@ function TripStart({ onPick }) {
 
 /* ---------------------------------------------------
    TRIP CONTEXT PICKER
-   Short names in small groups, so eighteen plans still read at a glance, and a
-   line saying what the chosen ones add. The same control is used when creating
-   a trip and when editing it afterwards, so it can't drift between the two.
+   The plans that suit the place and the season come first; the rest are one tap
+   away, in small groups. A line says what the chosen ones add. The same control
+   is used when creating a trip and when editing it afterwards, so it can't
+   drift between the two.
 --------------------------------------------------- */
-function ContextPicker({ value = [], onChange }) {
+function ContextPicker({ value = [], onChange, suggested = [], place = null }) {
+  const [more, setMore] = useState(false);
   const toggle = (id) =>
     onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
   const adds = planAdds(value, value.length > 2 ? 2 : 3);
+  // What's been picked always shows. While the groups are open it stays in its
+  // group, so nothing jumps away from under a finger.
+  const first = [...suggested, ...(more ? [] : value.filter((id) => !suggested.includes(id)))];
+  const label = { fontFamily: F.sans, fontSize: 13, color: C.soft, marginBottom: 7 };
+  const row = { display: "flex", flexWrap: "wrap", gap: 8 };
+  const chip = (id) => {
+    const o = OCCASIONS.find((x) => x.id === id), on = value.includes(id);
+    return o && (
+      <button key={id} type="button" className="focus-ring" onClick={() => toggle(id)} aria-pressed={on}
+        style={{ minHeight: 44, padding: "0 14px", borderRadius: 12, border: `1px solid ${on ? C.ink : C.line}`, background: on ? C.ink : C.canvas, color: on ? C.canvas : C.ink, fontFamily: F.sans, fontSize: 14, fontWeight: 600 }}>
+        {o.label}
+      </button>
+    );
+  };
   return (
     <div>
-      {PLAN_GROUPS.map((group) => (
-        <div key={group} role="group" aria-label={group} style={{ marginBottom: 14 }}>
-          <div style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, marginBottom: 7 }}>{group}</div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {OCCASIONS.filter((o) => o.group === group).map((o) => {
-              const on = value.includes(o.id);
-              return (
-                <button key={o.id} type="button" className="focus-ring" onClick={() => toggle(o.id)} aria-pressed={on}
-                  style={{ minHeight: 44, padding: "0 14px", borderRadius: 12, border: `1px solid ${on ? C.ink : C.line}`, background: on ? C.ink : C.canvas, color: on ? C.canvas : C.ink, fontFamily: F.sans, fontSize: 14, fontWeight: 600 }}>
-                  {o.label}
-                </button>
-              );
-            })}
+      <div role="group" aria-label="Suggested plans">
+        <div style={label}>{place ? `Popular in ${place}` : "Popular plans"}</div>
+        <div style={row}>{first.map(chip)}</div>
+      </div>
+      {more && PLAN_GROUPS.map((group) => {
+        const rest = OCCASIONS.filter((o) => o.group === group && !suggested.includes(o.id));
+        return rest.length > 0 && (
+          <div key={group} role="group" aria-label={group} style={{ marginTop: 14 }}>
+            <div style={label}>{group}</div>
+            <div style={row}>{rest.map((o) => chip(o.id))}</div>
           </div>
-        </div>
-      ))}
+        );
+      })}
+      <button type="button" className="focus-ring" aria-expanded={more} onClick={() => setMore(!more)}
+        style={{ minHeight: 44, marginTop: 4, padding: 0, background: "none", border: "none", display: "flex", alignItems: "center", gap: 5, textAlign: "left", fontFamily: F.sans, fontSize: 14, fontWeight: 600, color: C.ink }}>
+        {more ? "Show fewer" : "More plans, like work or a wedding"}
+        <ChevronDown size={16} style={{ flexShrink: 0, transform: more ? "rotate(180deg)" : "none" }} />
+      </button>
       <p aria-live="polite" style={{ fontFamily: F.sans, fontSize: 13, lineHeight: 1.45, color: C.soft, margin: "2px 0 0" }}>
         {adds.length > 0
           ? `Your list will include ${adds.slice(0, 6).join(", ")}${adds.length > 6 ? " and more" : ""}.`
@@ -801,7 +819,7 @@ function TripDates({ start, end, onChange }) {
   );
 }
 
-function TripSetup({ guided, stops, total, startDate, endDate, onDates, onAdd, onRemove, onNight, onMove, bias = [], occasions, setOccasions, onNext, onClose }) {
+function TripSetup({ guided, stops, total, startDate, endDate, onDates, onAdd, onRemove, onNight, onMove, bias = [], occasions, setOccasions, plansFor, onNext, onClose }) {
   const [wholeCountry, setWholeCountry] = useState(false);
   const assigned = stops.reduce((n, x) => n + x.nights, 0);
   const small = { width: 40, height: 40, borderRadius: "50%", border: `1px solid ${C.line}`, background: C.canvas, color: C.ink, fontSize: 17, lineHeight: 1, padding: 0 };
@@ -873,7 +891,7 @@ function TripSetup({ guided, stops, total, startDate, endDate, onDates, onAdd, o
       </p>
 
       <h3 style={STEP_LABEL}>What will you be doing?</h3>
-      <ContextPicker value={occasions} onChange={setOccasions} />
+      <ContextPicker value={occasions} onChange={setOccasions} {...plansFor} />
     </StepSheet>
   );
 }
@@ -2025,6 +2043,13 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     [countries]
   );
 
+  const planPlaces = timeline.map((t) => ({
+    lat: t.lat, lon: t.lon, whole: t.kind === "country", countryCode: countries.find((c) => c.name === t.country)?.countryCode,
+  }));
+  const plansFor = {
+    suggested: suggestPlans(planPlaces, startDate, endDate),
+    place: planPlaces.length === 1 && knowsPlace(planPlaces[0]) ? timeline[0].label : null,
+  };
   const planNames = OCCASIONS.filter((o) => occasions.includes(o.id)).map((o) => o.label);
   const plansLabel = planNames.slice(0, 2).join(", ") + (planNames.length > 2 ? ` and ${planNames.length - 2} more` : "");
   const openItem = openRow && clothingSuggested.find((i) => i.id === openRow.id);
@@ -2131,7 +2156,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
             <p style={{ fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.5, color: C.muted, margin: "0 0 16px" }}>
               The forecast covers the weather. Your plans cover the rest.
             </p>
-            <ContextPicker value={occasions} onChange={setOccasions} />
+            <ContextPicker value={occasions} onChange={setOccasions} {...plansFor} />
 
             <button
               className="focus-ring"
@@ -2447,6 +2472,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
           bias={countryBias}
           occasions={occasions}
           setOccasions={setOccasions}
+          plansFor={plansFor}
           onNext={() => { setShowItinerary(false); if (guided) setShowOwned(true); }}
           onClose={() => { setShowItinerary(false); setGuided(false); }}
         />
