@@ -186,6 +186,9 @@ export function localToday(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+// Over from the day after they come home, by their own clock.
+export const isOver = (end, today = localToday()) => !!end && end < today;
+
 // One calendar page. `month` is "2027-01"; `blanks` is how many empty cells come
 // before the 1st in a week that starts on Sunday.
 export function monthPage(month) {

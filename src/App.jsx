@@ -11,12 +11,12 @@ import { OCCASIONS, PLAN_GROUPS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTE
 import { QUICK_PLACES } from "./data/places.js";
 import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
 import { similarProducts, searchWords, searchTitle } from "./engine/similar.js";
-import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor, mergeRows, tripForecast, typicalByCity, weatherByCity, feelOf, conditionsFrom, planAdds } from "./engine/packing.js";
-import { shareCopy, sameCopy } from "./engine/share.js";
+import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor, mergeRows, tripForecast, typicalByCity, weatherByCity, feelOf, conditionsFrom, planAdds, wasTaken, takenRow, takenQty, setTaken } from "./engine/packing.js";
+import { shareCopy, sameCopy, canShareRow, plannedTripIsOver } from "./engine/share.js";
 import { productRefFrom, pieceColor, closetMatchesFor, archetypeFor, ownedQuestions, ownershipByRow, searchTypes, garmentFromLink } from "./engine/wardrobe.js";
 import { matchPlaces, mergePlaces, suggestPlans, knowsPlace } from "./engine/places.js";
 import { scoreAgainstBoard, shopMatchesFor } from "./engine/scoring.js";
-import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetween, prettyDate, localToday, monthPage, shiftMonth, pickTripDay, garmentPhotoSrc, unfurlLink } from "./engine/api.js";
+import { searchPlaces, fetchWeather, fetchFeedProducts, toISO, addDays, daysBetween, prettyDate, localToday, monthPage, shiftMonth, pickTripDay, garmentPhotoSrc, unfurlLink, isOver } from "./engine/api.js";
 import {
   Plus, X, Sparkles, ExternalLink,
   Bell, ChevronDown, Check,
@@ -728,7 +728,8 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // Both dates on one calendar: tap the day you leave, then the day you come
 // home. The two boxes say which one is being picked and stay filled in
 // throughout, and tapping either one changes just that end.
-function TripDates({ start, end, onChange }) {
+// `past`: 'only' when adding a trip that's over, 'too' when editing one.
+function TripDates({ start, end, onChange, past = null }) {
   const [picking, setPicking] = useState(null); // null | start | end
   const [month, setMonth] = useState(start.slice(0, 7));
   const [cursor, setCursor] = useState(start); // the one day Tab lands on
@@ -739,10 +740,12 @@ function TripDates({ start, end, onChange }) {
     if (picking) calRef.current?.scrollIntoView({ block: "nearest" });
   }, [!!picking, month]); // eslint-disable-line
   const today = localToday();
-  const earliest = start < today ? start : today; // a trip already under way can still be edited
+  const thisYear = Number(today.slice(0, 4));
+  const earliest = past ? `${thisYear - 15}-01-01` : start < today ? start : today; // a trip already under way can still be edited
+  const latest = past === "only" ? addDays(today, -1) : null;
   const page = monthPage(month);
   const full = (iso) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
-  const short = (iso) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+  const short = (iso) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", past ? { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" } : { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
   const open = (which) => {
     if (picking === which) { setPicking(null); return; }
@@ -754,17 +757,18 @@ function TripDates({ start, end, onChange }) {
   };
   const pick = (day) => {
     const next = pickTripDay(picking, day, start, end);
-    onChange(next.start, next.end);
+    onChange(latest && next.start === latest ? addDays(latest, -1) : next.start, latest && next.end > latest ? latest : next.end);
     setCursor(day);
     setPicking(next.picking);
   };
-  const turn = (n) => { const m = shiftMonth(month, n); setMonth(m); setCursor(m === earliest.slice(0, 7) ? earliest : `${m}-01`); };
+  const goTo = (m) => { setMonth(m); setCursor(m === earliest.slice(0, 7) ? earliest : `${m}-01`); };
+  const turn = (n) => goTo(shiftMonth(month, n));
   const onKeyDown = (e) => {
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
     if (!step) return;
     e.preventDefault();
     const day = addDays(cursor, step);
-    if (day < earliest) return;
+    if (day < earliest || (latest && day > latest)) return;
     setCursor(day);
     setMonth(day.slice(0, 7));
     requestAnimationFrame(() => gridRef.current?.querySelector('[tabindex="0"]')?.focus());
@@ -778,23 +782,35 @@ function TripDates({ start, end, onChange }) {
     </button>
   );
   const arrow = { width: 44, height: 44, borderRadius: "50%", border: "none", background: "none", color: C.ink, display: "grid", placeItems: "center", padding: 0 };
-  const atStart = month <= earliest.slice(0, 7);
+  const atStart = month <= earliest.slice(0, 7), atEnd = !!latest && month >= latest.slice(0, 7);
+  const pickMonth = { height: 44, border: `1px solid ${C.line}`, borderRadius: 10, background: C.canvas, color: C.ink, fontFamily: F.sans, fontSize: 16, fontWeight: 600, padding: "0 6px" };
 
   return (
     <div onKeyDown={(e) => { if (e.key === "Escape" && picking) { e.stopPropagation(); setPicking(null); } }}>
       <div style={{ display: "flex", gap: 8 }}>
-        {box("start", "Leave", start)}
-        {box("end", "Come home", end)}
+        {box("start", past ? "Left" : "Leave", start)}
+        {box("end", past ? "Came home" : "Come home", end)}
       </div>
       {picking && (
         <div ref={calRef} role="group" aria-label="Trip dates" style={{ scrollMarginBottom: 96, marginTop: 8, border: `1px solid ${C.line}`, borderRadius: 14, padding: "10px 8px 12px" }}>
           <p role="status" style={{ textAlign: "center", fontFamily: F.sans, fontSize: 13, color: C.soft, margin: "2px 0 4px" }}>
-            {picking === "start" ? "Tap the day you leave" : "Now tap the day you come home"}
+            {past ? (picking === "start" ? "Tap the day you left" : "Now tap the day you came home") : picking === "start" ? "Tap the day you leave" : "Now tap the day you come home"}
           </p>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <button type="button" className="focus-ring" aria-label="Previous month" disabled={atStart} onClick={() => turn(-1)} style={{ ...arrow, opacity: atStart ? 0.25 : 1 }}><ChevronRight size={18} style={{ transform: "rotate(180deg)" }} /></button>
-            <span style={{ fontFamily: F.disp, fontSize: 16, fontWeight: 600, letterSpacing: "-0.01em" }}>{page.label}</span>
-            <button type="button" className="focus-ring" aria-label="Next month" onClick={() => turn(1)} style={arrow}><ChevronRight size={18} /></button>
+            {past ? (
+              // A trip from years ago is too many taps away with arrows alone.
+              <span style={{ display: "flex", gap: 6 }}>
+                <select className="focus-ring" aria-label="Month" value={month.slice(5)} onChange={(e) => goTo(`${month.slice(0, 4)}-${e.target.value}`)} style={pickMonth}>
+                  {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).filter((m) => !latest || `${month.slice(0, 4)}-${m}` <= latest.slice(0, 7))
+                    .map((m) => <option key={m} value={m}>{new Date(Date.UTC(2000, Number(m) - 1, 1)).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" })}</option>)}
+                </select>
+                <select className="focus-ring" aria-label="Year" value={month.slice(0, 4)} onChange={(e) => { const m = `${e.target.value}${month.slice(4)}`; goTo(latest && m > latest.slice(0, 7) ? latest.slice(0, 7) : m); }} style={pickMonth}>
+                  {Array.from({ length: latest ? 16 : 18 }, (_, i) => String((latest ? Number(latest.slice(0, 4)) : thisYear + 2) - i)).filter((y) => Number(y) >= thisYear - 15).map((y) => <option key={y} value={y}>{y}</option>)}
+                </select>
+              </span>
+            ) : <span style={{ fontFamily: F.disp, fontSize: 16, fontWeight: 600, letterSpacing: "-0.01em" }}>{page.label}</span>}
+            <button type="button" className="focus-ring" aria-label="Next month" disabled={atEnd} onClick={() => turn(1)} style={{ ...arrow, opacity: atEnd ? 0.25 : 1 }}><ChevronRight size={18} /></button>
           </div>
           <div aria-hidden="true" style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", textAlign: "center", fontFamily: F.sans, fontSize: 12, color: C.soft, padding: "4px 0" }}>
             {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => <span key={i}>{d}</span>)}
@@ -802,10 +818,10 @@ function TripDates({ start, end, onChange }) {
           <div ref={gridRef} onKeyDown={onKeyDown} style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", rowGap: 2 }}>
             {page.days.map((d, i) => {
               const isStart = d === start, isEnd = d === end, edge = isStart || isEnd;
-              const off = d < earliest;
+              const off = d < earliest || (!!latest && d > latest);
               return (
                 <button key={d} type="button" className="focus-ring" disabled={off} tabIndex={d === cursor ? 0 : -1} aria-pressed={edge}
-                  aria-label={`${full(d)}${isStart ? ", leave" : isEnd ? ", come home" : ""}`}
+                  aria-label={`${full(d)}${isStart ? (past ? ", left" : ", leave") : isEnd ? (past ? ", came home" : ", come home") : ""}`}
                   onClick={() => pick(d)}
                   style={{ gridColumnStart: i === 0 ? page.blanks + 1 : undefined, height: 44, padding: 0, border: "none", borderRadius: 0, color: C.ink,
                     background: isStart ? `linear-gradient(90deg, transparent 50%, ${C.line} 50%)` : isEnd ? `linear-gradient(90deg, ${C.line} 50%, transparent 50%)` : d > start && d < end ? C.line : "none" }}>
@@ -822,18 +838,18 @@ function TripDates({ start, end, onChange }) {
   );
 }
 
-function TripSetup({ guided, stops, total, startDate, endDate, onDates, onAdd, onRemove, onNight, onMove, bias = [], occasions, setOccasions, plansFor, onNext, onClose }) {
+function TripSetup({ guided, stops, total, startDate, endDate, onDates, onAdd, onRemove, onNight, onMove, bias = [], occasions, setOccasions, plansFor, past = null, onNext, onClose }) {
   const [wholeCountry, setWholeCountry] = useState(false);
   const assigned = stops.reduce((n, x) => n + x.nights, 0);
   const small = { width: 40, height: 40, borderRadius: "50%", border: `1px solid ${C.line}`, background: C.canvas, color: C.ink, fontSize: 17, lineHeight: 1, padding: 0 };
   return (
     <StepSheet
-      title={guided ? "Where and when?" : "Your trip"}
+      title={guided ? (past ? "Where did you go?" : "Where and when?") : "Your trip"}
       step={guided ? 1 : null}
       onClose={onClose}
       footer={
         <button type="button" className="focus-ring" disabled={guided && stops.length === 0} onClick={onNext} style={{ ...STEP_BUTTON, opacity: guided && stops.length === 0 ? 0.4 : 1 }}>
-          {guided ? "Next: what you own" : "Done"}
+          {guided ? (past ? "Next: what you took" : "Next: what you own") : "Done"}
         </button>
       }
     >
@@ -848,7 +864,7 @@ function TripSetup({ guided, stops, total, startDate, endDate, onDates, onAdd, o
         />
         <button type="button" className="focus-ring" onClick={() => setWholeCountry((v) => !v)}
           style={{ background: "none", border: "none", minHeight: 44, padding: "0 2px", fontFamily: F.sans, fontSize: 13, color: C.soft, textDecoration: "underline", textUnderlineOffset: 3 }}>
-          {wholeCountry ? "Search for a city instead" : "Don't know the city yet? Add a country"}
+          {wholeCountry ? "Search for a city instead" : past ? "Add a whole country instead" : "Don't know the city yet? Add a country"}
         </button>
       </div>
 
@@ -888,12 +904,12 @@ function TripSetup({ guided, stops, total, startDate, endDate, onDates, onAdd, o
       )}
 
       <h3 style={STEP_LABEL}>Dates</h3>
-      <TripDates start={startDate} end={endDate} onChange={onDates} />
+      <TripDates start={startDate} end={endDate} onChange={onDates} past={past} />
       <p style={{ fontFamily: F.sans, fontSize: 13, color: assigned > total ? C.accent : C.soft, margin: "8px 2px 0" }}>
         {assigned > total ? `${plural(stops.length, "stop")} won't fit in ${plural(total, "night")}. Add some days, or remove a stop.` : plural(total, "night")}
       </p>
 
-      <h3 style={STEP_LABEL}>What will you be doing?</h3>
+      <h3 style={STEP_LABEL}>{past ? "What did you do there?" : "What will you be doing?"}</h3>
       <ContextPicker value={occasions} onChange={setOccasions} {...plansFor} />
     </StepSheet>
   );
@@ -1453,7 +1469,7 @@ function WeatherStrip({ forecast, past, onRetry, onAddCity }) {
       )}
       {usual.length > 0 && (
         <div style={{ fontFamily: F.sans }}>
-          <div style={{ fontSize: 13, color: C.soft }}>What to expect</div>
+          <div style={{ fontSize: 13, color: C.soft }}>{past ? "Usual weather then" : "What to expect"}</div>
           {usual.map((u) => (
             <div key={u.city} style={{ marginTop: 8 }}>
               {head(u)}
@@ -1463,7 +1479,7 @@ function WeatherStrip({ forecast, past, onRetry, onAddCity }) {
               {u.min <= u.lo - 3 && <div style={{ fontSize: 13, lineHeight: 1.5, color: C.soft }}>Coldest nights near {u.min}°.</div>}
             </div>
           ))}
-          <p style={{ ...note, margin: "8px 0 0" }}>Based on last year.{past ? "" : " Your daily forecast appears closer to the trip."}</p>
+          <p style={{ ...note, margin: "8px 0 0" }}>{past ? "This trip is too long ago for FLY to know the exact weather." : "Based on past weather for these dates. Your daily forecast appears closer to the trip."}</p>
         </div>
       )}
       {loading && <p role="status" style={{ ...note, marginTop: any ? 8 : 0 }}>Checking the forecast…</p>}
@@ -1508,7 +1524,7 @@ function DnuButton({ on, onClick }) {
 // One clothing row. The tick packs it, the row itself opens everything about it,
 // and the button only appears when there's something to settle: a question FLY
 // can't answer, or a real gap.
-function PackRow({ item, rec, own, pieces, packed, dnu, reviewing, onTick, onOpen, onFind, onDnu }) {
+function PackRow({ item, rec, own, pieces, packed, onTick, onOpen, onFind }) {
   const { need, have, missing, unsure } = own;
   const one = need === 1 && !PAIR_KINDS.includes(own.question.type.kind);
   const status = pieces.length > 0 ? `${Math.min(pieces.length, need)} of ${need} picked from your closet`
@@ -1522,7 +1538,7 @@ function PackRow({ item, rec, own, pieces, packed, dnu, reviewing, onTick, onOpe
           <ProductVisual kind={item.kind} color={C.line} height="100%" radius={0} fit="contain" />
         </span>
         <span style={{ flex: 1, minWidth: 0, fontFamily: F.sans }}>
-          <span style={{ display: "block", fontSize: 15, fontWeight: 600, lineHeight: 1.3, color: packed || dnu ? C.soft : C.ink, textDecoration: packed || dnu ? "line-through" : "none" }}>
+          <span style={{ display: "block", fontSize: 15, fontWeight: 600, lineHeight: 1.3, color: packed ? C.soft : C.ink, textDecoration: packed ? "line-through" : "none" }}>
             {item.label}{need > 1 && <span style={{ color: C.soft, fontWeight: 500 }}> ×{need}</span>}
           </span>
           <span style={{ display: "block", fontSize: 12.5, lineHeight: 1.35, color: C.soft, marginTop: 1 }}>{sentence(rec.reason)}</span>
@@ -1538,8 +1554,7 @@ function PackRow({ item, rec, own, pieces, packed, dnu, reviewing, onTick, onOpe
           )}
         </span>
       </button>
-      {reviewing ? <DnuButton on={dnu} onClick={onDnu} />
-        : packed ? null
+      {packed ? null
         : unsure ? <button type="button" className="focus-ring" onClick={onOpen} style={ROW_ACTION}>{have > 0 ? `Got ${need - have} more?` : one ? "Got one?" : "Got these?"}</button>
         : missing > 0 ? <button type="button" className="focus-ring" onClick={onFind} style={ROW_ACTION}>Find {need === 1 ? (one ? "one" : "a pair") : missing}</button>
         : null}
@@ -1620,6 +1635,148 @@ function ItemSheet({ item, rec, own, options, matches, shopping, onShop, onAnswe
 }
 
 /* ---------------------------------------------------
+   WHAT YOU TOOK
+   After a trip the list stops being advice and becomes a record. TookList shows
+   only what went in the bag, with one thing to say about each: whether it got
+   used. TookSheet is where someone says what they took, both for a trip they
+   planned here and for one they're adding afterwards.
+--------------------------------------------------- */
+const Thumb = ({ kind, photo, colour, faded }) => (
+  <span aria-hidden="true" style={{ width: 40, height: 48, borderRadius: 10, overflow: "hidden", flexShrink: 0, background: (photo && colour) || C.wash, display: "grid", placeItems: "center", padding: photo ? 0 : 4, opacity: faded ? 0.45 : 1 }}>
+    {photo ? <GarmentPhoto photo={photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+      : kind ? <ProductVisual kind={kind} color={C.line} height="100%" radius={0} fit="contain" /> : <Luggage size={18} color={C.soft} />}
+  </span>
+);
+
+// groups: [{ label, items: [{ id, label, kind, qty, photos, colour, unused }] }]
+function TookList({ groups, onUnused, onEdit }) {
+  const n = groups.reduce((sum, g) => sum + g.items.length, 0);
+  const few = n < 5;
+  const small = { fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.5, color: C.soft };
+  return (
+    <section aria-label="What you took" style={{ marginBottom: 28 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <h2 style={{ flex: 1, fontFamily: F.disp, fontSize: 21, fontWeight: 700, letterSpacing: "-0.02em", margin: 0 }}>What you took{n > 0 && <span style={{ color: C.soft, fontWeight: 500 }}> {n}</span>}</h2>
+        {!few && <button type="button" className="focus-ring" onClick={onEdit} style={ROW_ACTION}>Add or change</button>}
+      </div>
+      {few && (
+        <div style={{ background: C.wash, borderRadius: 16, padding: 16, marginTop: 12 }}>
+          <p style={{ ...small, fontSize: 14.5, color: C.ink, margin: "0 0 12px" }}>
+            {n === 0 ? "Nothing is ticked for this trip. Add what you really took, and it's ready to keep or share."
+              : `Only ${plural(n, "item")} ${n === 1 ? "is" : "are"} ticked for this trip. Took more? Add the rest so your list is right.`}
+          </p>
+          <button type="button" className="focus-ring" onClick={onEdit} style={STEP_BUTTON}>Add what you took</button>
+        </div>
+      )}
+      {n > 0 && <p style={{ ...small, margin: "10px 0 0" }}>Tap "Didn't use" on anything that never came out of the bag.</p>}
+      {groups.map((g) => g.items.length > 0 && (
+        <div key={g.label}>
+          <h3 style={{ fontFamily: F.disp, fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em", margin: "22px 0 6px" }}>{g.label}</h3>
+          {g.items.map((i) => (
+            <div key={i.id} className="item-row" style={{ display: "flex", alignItems: "center", gap: 12, padding: "9px 0", borderTop: `1px solid ${C.line}`, fontFamily: F.sans }}>
+              <Thumb kind={i.kind} photo={i.photos?.[0]} colour={i.colour} faded={i.unused} />
+              <span style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 600, lineHeight: 1.3, color: i.unused ? C.soft : C.ink, overflowWrap: "anywhere" }}>
+                {i.label}{i.qty > 1 && <span style={{ color: C.soft, fontWeight: 500 }}> ×{i.qty}</span>}
+                {i.photos?.length > 1 && (
+                  <span style={{ display: "flex", gap: 4, marginTop: 5 }}>
+                    {i.photos.slice(1, 6).map((p, k) => <span key={k} style={{ width: 26, height: 32, borderRadius: 6, overflow: "hidden", background: C.wash }}><GarmentPhoto photo={p} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} /></span>)}
+                  </span>
+                )}
+              </span>
+              <DnuButton on={i.unused} onClick={() => onUnused(i.id)} />
+            </div>
+          ))}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+const PHOTOS_FIRST = 8;
+// `rows` is this trip's list; `qtyOf` says how many of each were taken, 0 for none.
+function TookSheet({ rows, qtyOf, onQty, garments = [], takenPieces, onPiece, count, waiting, onBack, onDone, onClose }) {
+  const [text, setText] = useState("");
+  const [allPhotos, setAllPhotos] = useState(false);
+  const q = text.trim().toLowerCase();
+  const named = (label) => q.split(/\s+/).every((w) => label.toLowerCase().split(/[^a-z0-9]+/).some((x) => x.startsWith(w) || (w.length > 3 && w.endsWith("s") && x.startsWith(w.slice(0, -1)))));
+  const typeName = (g) => GARMENT_TYPES.find((t) => t.kind === g.kind)?.label || "";
+  const pieces = q ? garments.filter((g) => named(`${g.name || ""} ${typeName(g)}`)) : garments;
+  const shownPieces = allPhotos || q ? pieces : pieces.slice(0, PHOTOS_FIRST);
+  const listed = q ? rows.filter((r) => named(r.label)) : rows;
+  // The search reaches every type FLY knows, not only what it would have suggested.
+  const more = q ? searchTypes(text).filter((t) => !listed.some((r) => r.kind === t.kind)).map(takenRow) : [];
+  const head = { ...STEP_LABEL, margin: "24px 0 8px" };
+  const step = { width: 40, height: 40, borderRadius: "50%", border: `1px solid ${C.line}`, background: C.canvas, color: C.ink, fontSize: 17, lineHeight: 1, padding: 0 };
+  const line = (r) => {
+    const n = qtyOf(r), fromPhotos = (r.pieces || []).length;
+    return (
+      <li key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, borderTop: `1px solid ${C.line}` }}>
+        <button type="button" role="checkbox" aria-checked={n > 0} className="focus-ring" onClick={() => onQty(r, n > 0 ? 0 : 1)}
+          style={{ flex: 1, minWidth: 0, minHeight: 60, display: "flex", alignItems: "center", gap: 12, background: "none", border: "none", padding: "6px 0", textAlign: "left", color: C.ink, fontFamily: F.sans, fontSize: 15, fontWeight: 600, lineHeight: 1.3 }}>
+          <span aria-hidden="true" style={{ width: 25, height: 25, flexShrink: 0, borderRadius: "50%", border: `1.5px solid ${n > 0 ? C.ink : C.muted}`, background: n > 0 ? C.ink : "transparent", display: "grid", placeItems: "center" }}>{n > 0 && <Check size={14} color={C.canvas} />}</span>
+          <Thumb kind={r.kind} />
+          <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{r.label}</span>
+        </button>
+        {n > 0 && (
+          <span style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+            <button type="button" className="focus-ring" aria-label={`One fewer: ${r.label}`} disabled={n <= Math.max(1, fromPhotos)} onClick={() => onQty(r, n - 1)} style={{ ...step, opacity: n <= Math.max(1, fromPhotos) ? 0.35 : 1 }}>−</button>
+            <span aria-live="polite" style={{ minWidth: 26, textAlign: "center", fontFamily: F.sans, fontSize: 15, fontWeight: 600 }}>{n}</span>
+            <button type="button" className="focus-ring" aria-label={`One more: ${r.label}`} disabled={n >= 30} onClick={() => onQty(r, n + 1)} style={step}>+</button>
+          </span>
+        )}
+      </li>
+    );
+  };
+  const list = { listStyle: "none", margin: 0, padding: 0 };
+  return (
+    <StepSheet title="What did you take?" step={onBack ? 2 : null} onBack={onBack} onClose={onClose} footer={
+      <button type="button" className="focus-ring" onClick={onDone} style={STEP_BUTTON}>{count > 0 ? `Done, ${plural(count, "item")}` : "Done"}</button>
+    }>
+      <p style={{ fontFamily: F.sans, fontSize: 15, lineHeight: 1.5, color: C.soft, margin: "8px 0 14px" }}>Tick everything that went in the bag. You can say what you didn't use next.</p>
+      <input type="search" className="focus-ring" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search clothes, shoes and bags" placeholder="Search, like denim jacket"
+        style={{ width: "100%", height: 50, border: `1px solid ${C.line}`, borderRadius: 14, padding: "0 16px", fontSize: 16, color: C.ink, background: C.canvas }} />
+
+      {shownPieces.length > 0 && (
+        <section>
+          <h3 style={head}>From your closet</h3>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(76px, 1fr))", gap: 8 }}>
+            {shownPieces.map((g) => {
+              const on = takenPieces.has(g.id);
+              return (
+                <button key={g.id} type="button" className="focus-ring" aria-pressed={on} aria-label={g.name || typeName(g) || "Piece"} onClick={() => onPiece(g)}
+                  style={{ position: "relative", aspectRatio: "4 / 5", padding: 0, border: `2px solid ${on ? C.ink : C.line}`, borderRadius: 12, overflow: "hidden", background: g.colour || C.wash }}>
+                  {g.photo ? <GarmentPhoto photo={g.photo} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                    : <span style={{ display: "block", background: C.canvas, color: C.ink, fontFamily: F.sans, fontSize: 12, lineHeight: 1.3, padding: 6, overflowWrap: "anywhere" }}>{g.name || typeName(g) || "Piece"}</span>}
+                  {on && <span style={{ position: "absolute", top: 6, right: 6, width: 22, height: 22, borderRadius: "50%", background: C.ink, display: "grid", placeItems: "center" }}><Check size={13} color={C.canvas} /></span>}
+                </button>
+              );
+            })}
+          </div>
+          {shownPieces.length < pieces.length && <button type="button" className="focus-ring" onClick={() => setAllPhotos(true)} style={{ ...ROW_ACTION, marginTop: 10 }}>Show all {pieces.length}</button>}
+        </section>
+      )}
+
+      {listed.length > 0 && (
+        <section>
+          <h3 style={head}>{q ? "On this trip's list" : garments.length > 0 ? "Everything else you might have taken" : "Ideas for this trip"}</h3>
+          <ul style={list}>{listed.map(line)}</ul>
+        </section>
+      )}
+      {!q && waiting && <p role="status" style={{ fontFamily: F.sans, fontSize: 13.5, color: C.soft, margin: "12px 0 0" }}>Checking the weather for more ideas…</p>}
+      {more.length > 0 && (
+        <section>
+          <h3 style={head}>{listed.length > 0 ? "More types" : "Types"}</h3>
+          <ul style={list}>{more.map(line)}</ul>
+        </section>
+      )}
+      {q && pieces.length + listed.length + more.length === 0 && (
+        <p role="status" style={{ fontFamily: F.sans, fontSize: 14, lineHeight: 1.5, color: C.soft, margin: "18px 0 0" }}>Nothing matches "{text.trim()}". Try a simpler word, like top, dress or boots.</p>
+      )}
+    </StepSheet>
+  );
+}
+
+/* ---------------------------------------------------
    SHARING A TRIP
    SharedTrip draws the trimmed copy and nothing else. The share screen shows it
    as the preview and the public page shows it for real, so what someone checks
@@ -1640,7 +1797,8 @@ function SharedTrip({ trip, onItem }) {
   const unused = items.filter((i) => i.unused).length;
   const when = trip.start && trip.end ? `${prettyDate(trip.start)} to ${prettyDate(trip.end)}` : monthName(trip.month);
   const small = { fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.5, color: C.soft };
-  const by = trip.name ? (trip.past ? `Packed by ${trip.name}` : `${trip.name}'s packing list`) : trip.past ? "What I packed" : "What I'm packing";
+  const over = plannedTripIsOver(trip); // shared before leaving, and never updated
+  const by = trip.name ? (trip.past ? `Packed by ${trip.name}` : `${trip.name}'s packing ${over ? "plan" : "list"}`) : trip.past ? "What I packed" : over ? "What I planned to pack" : "What I'm packing";
   return (
     <article>
       <p style={{ ...small, margin: 0 }}>{by}</p>
@@ -1659,7 +1817,7 @@ function SharedTrip({ trip, onItem }) {
               </div>
             </div>
           ))}
-          {weather.some((w) => w.typical) && <div style={{ ...small, fontSize: 13 }}>Based on last year's weather.</div>}
+          {weather.some((w) => w.typical) && <div style={{ ...small, fontSize: 13 }}>Usual weather for these dates.</div>}
         </section>
       )}
 
@@ -1789,13 +1947,14 @@ function CopyLink({ token, style }) {
 /* share: the live link ({ token, payload }) or null. build(choices) gives the
    copy. Nothing is public until "Create link", and nothing about a live link
    changes until "Update link". */
-function ShareSheet({ share, build, waiting, signedIn, defaultName = "", onSave, onOff, onSignIn, onCopyText, onClose }) {
+function ShareSheet({ share, build, waiting, signedIn, defaultName = "", onSave, onOff, onSignIn, onCopyText, onAddTaken, onClose }) {
   const [dates, setDates] = useState(!!share?.payload.start);
   const [named, setNamed] = useState(!!share?.payload.name);
   const [name, setName] = useState(share?.payload.name || defaultName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const copy = build({ dates, name: named ? name : "" });
+  const empty = !!onAddTaken && copy.items.length === 0; // a finished trip with nothing ticked
   const stale = share && !waiting && !sameCopy(share.payload, copy);
   const run = async (work, message) => {
     setBusy(true); setError("");
@@ -1815,7 +1974,9 @@ function ShareSheet({ share, build, waiting, signedIn, defaultName = "", onSave,
     <StepSheet title="Share this trip" onClose={onClose} footer={
       <>
         {error && <p role="alert" style={{ fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.45, color: C.accent, margin: "0 0 10px" }}>{error}</p>}
-        {!signedIn ? (
+        {empty ? (
+          <button type="button" className="focus-ring" onClick={onAddTaken} style={STEP_BUTTON}>Add what you took</button>
+        ) : !signedIn ? (
           <button type="button" className="focus-ring" onClick={onSignIn} style={STEP_BUTTON}>Sign in or create an account</button>
         ) : !share || stale ? (
           <button type="button" className="focus-ring" disabled={busy || waiting} onClick={save} style={{ ...STEP_BUTTON, opacity: busy || waiting ? 0.6 : 1 }}>
@@ -1830,7 +1991,8 @@ function ShareSheet({ share, build, waiting, signedIn, defaultName = "", onSave,
       </>
     }>
       <p style={{ ...small, fontSize: 15, margin: "8px 0 16px" }}>
-        {!signedIn ? "Sharing needs a free account, so you can turn the link off later from any device. Your trip will still be here."
+        {empty ? "There's nothing on this list yet. Add what you took, then share it."
+          : !signedIn ? "Sharing needs a free account, so you can turn the link off later from any device. Your trip will still be here."
           : stale ? "Your link is on, but it doesn't show your latest changes yet."
           : share ? "Your link is on. Anyone who has it can see what's below."
           : "Only people with the link can see it. You can turn it off at any time."}
@@ -2003,7 +2165,6 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   // both packing-row ids and garment ids, because extras aren't rows and
   // splitting it into two stores buys nothing.
   const [dnu, setDnu] = useState(saved?.dnu ?? []);
-  const [reviewing, setReviewing] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -2018,6 +2179,10 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   // way. Opening the same panels later is a single edit, not a wizard.
   const [guided, setGuided] = useState(!!startPlace);
   const [showOwned, setShowOwned] = useState(false);
+  // Adding a trip that already happened: same first step, then what they took
+  // instead of what they own.
+  const [addingPast, setAddingPast] = useState(false);
+  const [showTook, setShowTook] = useState(false);
   // wardrobe / setWardrobe now come from App root — the closet is shared across
   // every trip and the profile, not owned by this screen.
   const [showCloset, setShowCloset] = useState(false); // the swipe-deck setup
@@ -2250,7 +2415,33 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   // A trip is reviewable once it's over. Asking what went unused while someone
   // is still packing is noise, and "did not use" only has an answer in the
   // past tense.
-  const tripEnded = endDate ? new Date(endDate + "T00:00:00Z") < new Date() : false;
+  const tripEnded = isOver(endDate);
+
+  // What went in the bag. Read from every row, not just the ones today's weather
+  // would suggest: something they ticked stays taken.
+  const takenRows = suggested.filter((it) => wasTaken(it) && (it.category || canShareRow(it)));
+  const qtyTaken = (it) => { const row = suggested.find((x) => x.id === it.id); return row && wasTaken(row) ? takenQty(row, neededFor(row)) : 0; };
+  const changeTaken = (row, qty) => {
+    setSuggested((list) => setTaken(list, row, qty));
+    if (qty < 1) setDnu((cur) => cur.filter((id) => id !== row.id));
+  };
+  const takenGroups = [
+    ...OWNED_GROUPS.map((g, n) => {
+      const mine = (t) => t.category ? OWNED_GROUPS.findIndex((x) => x.has(t)) === n : n === OWNED_GROUPS.length - 1;
+      return {
+        label: g.label,
+        items: [
+          ...takenRows.filter((r) => r.category && mine(r)).map((r) => {
+            const own = (r.pieces || []).map((id) => garments.find((x) => x.id === id)).filter(Boolean);
+            return { id: r.id, label: r.label, kind: r.kind, qty: qtyTaken(r), photos: own.map((x) => x.photo).filter(Boolean), colour: own[0]?.colour, unused: isDnu(r.id) };
+          }),
+          ...extraPieces.filter(mine).map((x) => ({ id: x.id, label: x.name || GARMENT_TYPES.find((t) => t.kind === x.kind)?.label || "Piece", kind: x.kind, qty: 1, photos: x.photo ? [x.photo] : [], colour: x.colour, unused: isDnu(x.id) })),
+        ],
+      };
+    }),
+    { label: "Gear", items: takenRows.filter((r) => !r.category).map((r) => ({ id: r.id, label: r.label, qty: qtyTaken(r), unused: isDnu(r.id) })) },
+  ];
+  const takenCount = takenGroups.reduce((n, g) => n + g.items.length, 0);
 
   /* ---- The export ----------------------------------------------------
      Modelled on what r/HerOneBag posters already write by hand: a grouped,
@@ -2261,7 +2452,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   const buildExport = () => {
     const lines = [];
     const dateLine = [
-      `${prettyDate(startDate)} – ${prettyDate(endDate)}`,
+      tripEnded ? dateRange.replace(" to ", " – ") : `${prettyDate(startDate)} – ${prettyDate(endDate)}`,
       `${tripDays} ${tripDays === 1 ? "day" : "days"}`,
     ].join(" · ");
     lines.push(tripTitle);
@@ -2280,7 +2471,11 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     const row = (label, qty, id) =>
       `${label}${qty != null && qty > 1 ? ` ×${qty}` : ""}${isDnu(id) ? "  DNU" : ""}`;
 
-    if (clothingSuggested.length > 0) {
+    if (tripEnded) {
+      takenGroups.forEach((g) => {
+        if (g.items.length > 0) lines.push("", g.label.toUpperCase(), ...g.items.map((i) => row(i.label, i.qty, i.id)));
+      });
+    } else if (clothingSuggested.length > 0) {
       lines.push("", "CLOTHING");
       clothingSuggested.forEach((it) => {
         const rec = recommendFor(it, conditions, legs, tripDays, occasions);
@@ -2288,12 +2483,12 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
       });
     }
 
-    if (extraPieces.length > 0) {
+    if (!tripEnded && extraPieces.length > 0) {
       lines.push("", "ALSO PACKED");
       extraPieces.forEach((g) => lines.push(row(g.name || g.category || "Piece", null, g.id)));
     }
 
-    const others = [...nonClothingSuggested, ...visibleOther];
+    const others = [...nonClothingSuggested, ...visibleOther].filter((it) => !tripEnded || it.packed);
     if (others.length > 0) {
       lines.push("", "EVERYTHING ELSE");
       others.forEach((it) => {
@@ -2311,7 +2506,8 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     return lines.join("\n");
   };
 
-  const nonClothingSuggested = visibleSuggested.filter((it) => !it.category);
+  // Once it's over, shareable gear is part of what they took, listed above this.
+  const nonClothingSuggested = visibleSuggested.filter((it) => !it.category && !(tripEnded && canShareRow(it)));
   const visibleOther = other.filter((it) => (it.group ? essentialShows(it, conditions, coastalDays, tripDays, occasions) : true));
   const essentialItems = visibleOther.filter((i) => i.group);
   const customItems = visibleOther.filter((i) => !i.group);
@@ -2344,7 +2540,17 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     setManualSplit(manual);
   };
   const addStop = (place) => commitPlan(addPlace(countries, legs, place, tripDays), false);
-  const startTripAt = (place) => { addStop(place); markOnboarded(); setGuided(true); setShowItinerary(true); };
+  const startTripAt = (place) => {
+    if (tripEnded) { // dates left over from a past trip they didn't add after all
+      setStartDate(DEMO_START); setEndDate(DEMO_END);
+      commitPlan(addPlace([], [], place, daysBetween(DEMO_START, DEMO_END)), false);
+    } else addStop(place);
+    markOnboarded(); setAddingPast(false); setGuided(true); setShowItinerary(true);
+  };
+  const startPastTrip = () => {
+    setStartDate(addDays(localToday(), -14)); setEndDate(addDays(localToday(), -7));
+    markOnboarded(); setAddingPast(true); setGuided(true); setShowItinerary(true);
+  };
   const dropStop = (stop) => commitPlan(removeStop(countries, legs, stop, tripDays), manualSplit);
   const shiftNight = (i, dir) => commitPlan(applyNights(countries, legs, moveNight(stops.map((x) => x.nights), i, dir)), true);
   // Stops are grouped by country, so moving past a stop in another country
@@ -2393,6 +2599,8 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     setOpenRow({ id: item.id, shopping: true });
   };
 
+  // A past trip from another year says which.
+  const dateRange = `${prettyDate(startDate)} to ${prettyDate(endDate)}${tripEnded && !endDate.startsWith(localToday().slice(0, 4)) ? `, ${endDate.slice(0, 4)}` : ""}`;
   const tripTitle = countries.length === 0
     ? "Your trip"
     : stops.length === 1
@@ -2423,7 +2631,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
       title: tripTitle,
       cities: timeline.map((t) => t.label),
       duration: `${tripDays} ${tripDays === 1 ? "day" : "days"}`,
-      dates: `${prettyDate(startDate)} – ${prettyDate(endDate)}`,
+      dates: dateRange.replace(" to ", " – "),
       cover: covers[h % covers.length],
       likes: 0,
       tagged: false,
@@ -2442,8 +2650,8 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
     title: tripTitle,
     places: timeline.map((t) => (t.kind === "country" ? t.label : `${t.label}, ${t.country}`)),
     startDate, endDate, nights: tripDays, occasions, days: forecast.days, ended: tripEnded, dnu,
-    rows: visibleSuggested.map((item) => ({
-      item, qty: neededFor(item), group: item.category ? OWNED_GROUPS.find((g) => g.has(item)).label : "Gear",
+    rows: (tripEnded ? takenRows : visibleSuggested).map((item) => ({
+      item, qty: tripEnded ? qtyTaken(item) : neededFor(item), group: item.category ? OWNED_GROUPS.find((g) => g.has(item)).label : "Gear",
     })).sort((a, b) => SHARE_ORDER.indexOf(a.group) - SHARE_ORDER.indexOf(b.group)),
     extras: extraPieces,
   }, choices);
@@ -2451,7 +2659,8 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
   const handleSaveTrip = () => {
     // Saving keeps a live link up to date, with the same choices as before. Not
     // while the forecast is missing: the list would be wrong without it.
-    const live = share && !forecast.loading && forecast.failed.length === 0
+    // Nor when a finished trip has nothing ticked: that would empty the link.
+    const live = share && !forecast.loading && forecast.failed.length === 0 && !(tripEnded && takenCount === 0)
       ? buildShare({ name: share.payload.name, dates: !!share.payload.start }) : null;
     onSaveTrip && onSaveTrip(buildSnap(), live);
     setJustSaved(true);
@@ -2484,8 +2693,8 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
         {timeline.length > 0 && (
           <>
             <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-              <button type="button" className="focus-ring" onClick={() => setShowItinerary(true)} aria-label={`Change dates or places: ${prettyDate(startDate)} to ${prettyDate(endDate)}`} style={{ ...ROW_ACTION, background: C.wash }}>
-                {prettyDate(startDate)} to {prettyDate(endDate)}
+              <button type="button" className="focus-ring" onClick={() => setShowItinerary(true)} aria-label={`Change dates or places: ${dateRange}`} style={{ ...ROW_ACTION, background: C.wash }}>
+                {dateRange}
               </button>
               <button type="button" className="focus-ring" onClick={() => setShowContext(true)} aria-label="Change what you're doing there" style={{ ...ROW_ACTION, background: C.wash, whiteSpace: "normal", textAlign: "left" }}>
                 {plansLabel || "Add plans"}
@@ -2536,6 +2745,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
                 with no trip, so they get both questions FLY can't answer on its
                 own. Opening the panel from the header chip stays a plain edit. */}
             <div style={{ maxWidth: 460 }}><TripStart onPick={startTripAt} /></div>
+            <button type="button" className="focus-ring" onClick={startPastTrip} style={{ ...ROW_ACTION, minHeight: 48, marginTop: 20 }}>Add a trip you've already been on</button>
 
             {/* Deliberately not buttons. These describe where things live; the
                 bottom nav is how you get there. Styling them as controls would
@@ -2601,6 +2811,8 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
             </div>
           </section>
         )}
+        {tripEnded ? <TookList groups={takenGroups} onUnused={toggleDnu} onEdit={() => setShowTook(true)} /> : (
+        <>
         {/* How far along you are, and the one thing to do next. */}
         <section aria-label="Progress">
           <div style={{ fontFamily: F.sans, fontSize: 15 }}><b>{packedCount} of {totalCount}</b> packed</div>
@@ -2612,7 +2824,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
               {toFind.length > 0 && <>To find: {toFind.slice(0, 3).map((i) => i.label.toLowerCase()).join(", ")}{toFind.length > 3 ? ` and ${toFind.length - 3} more` : ""}. </>}
               {toAsk.length > 0
                 ? `${toFind.length > 0 ? "" : "FLY can show what's missing once it knows what you own. "}${plural(toAsk.length, "item")} to check.`
-                : toFind.length === 0 && conditions && !tripEnded ? "You have all the clothes this trip needs." : ""}
+                : toFind.length === 0 && conditions ? "You have all the clothes this trip needs." : ""}
             </p>
             {toAsk.length > 0
               ? <button type="button" className="focus-ring" onClick={() => setShowOwned(true)} style={ROW_ACTION}>Check them</button>
@@ -2640,21 +2852,6 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
 
         {/* packing */}
         <section aria-label="Packing list" style={{ marginBottom: 28 }}>
-          {/* Back from the trip. One question, asked once, in the past tense —
-              which is the only tense it has an answer in. r/HerOneBag posters
-              already annotate "DNU" in their own spreadsheets; this is that,
-              without the spreadsheet. */}
-          {tripEnded && (
-            <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "16px 0 0", padding: "11px 14px", background: reviewing ? C.ink : C.wash, borderRadius: 14 }}>
-              <span style={{ flex: 1, minWidth: 0, fontFamily: F.sans, fontSize: 13.5, lineHeight: 1.4, color: reviewing ? C.canvas : C.ink }}>
-                {reviewing
-                  ? `Tap anything you didn't use.${dnu.length > 0 ? ` ${dnu.length} marked.` : ""}`
-                  : "You're back! What never came out of the bag?"}
-              </span>
-              <button type="button" className="focus-ring" onClick={() => setReviewing((v) => !v)} style={ROW_ACTION}>{reviewing ? "Done" : "Review"}</button>
-            </div>
-          )}
-
           {(() => {
             // Rows and the pieces you added yourself sit in the same groups: an
             // extra is a packing list item, not a separate concept.
@@ -2678,12 +2875,9 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
                       // leave a dangling thumbnail on a trip.
                       pieces={(item.pieces || []).map((id) => garments.find((x) => x.id === id)).filter(Boolean)}
                       packed={isPacked(item)}
-                      dnu={isDnu(item.id)}
-                      reviewing={reviewing}
                       onTick={() => toggleSuggested(item.id)}
                       onOpen={() => setOpenRow({ id: item.id, shopping: false })}
                       onFind={() => openShopping(item)}
-                      onDnu={() => toggleDnu(item.id)}
                     />
                   ))}
                   {mineToo.map((x) => (
@@ -2696,12 +2890,10 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
                         <span style={{ display: "block", fontSize: 15, fontWeight: 600, lineHeight: 1.3, color: C.soft, textDecoration: "line-through" }}>{x.name || x.category || "Piece"}</span>
                         <span style={{ display: "block", fontSize: 12.5, color: C.soft, marginTop: 1 }}>Added from your closet</span>
                       </span>
-                      {reviewing ? <DnuButton on={isDnu(x.id)} onClick={() => toggleDnu(x.id)} /> : (
                         <button type="button" className="focus-ring" onClick={() => setExtras((cur) => cur.filter((id) => id !== x.id))} aria-label={`Remove ${x.name || "this piece"} from the trip`}
                           style={{ width: 44, height: 44, flexShrink: 0, background: "none", border: "none", padding: 0, color: C.soft, display: "grid", placeItems: "center" }}>
                           <X size={16} />
                         </button>
-                      )}
                     </div>
                   ))}
                 </div>
@@ -2728,6 +2920,8 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
             </p>
           )}
         </section>
+        </>
+        )}
 
         {/* everything else — collapsed by default so it never crowds the core
             clothing list. Grouped travel essentials, tailored to the trip's
@@ -2738,7 +2932,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
             style={{ width: "100%", minHeight: 64, display: "flex", alignItems: "center", gap: 10, background: C.wash, border: "none", borderRadius: 16, padding: "12px 16px", textAlign: "left", color: C.ink }}>
             <span style={{ flex: 1, minWidth: 0 }}>
               <span style={{ display: "block", fontFamily: F.disp, fontSize: 17, fontWeight: 600, letterSpacing: "-0.01em" }}>Everything else</span>
-              <span style={{ display: "block", fontFamily: F.sans, fontSize: 13, color: C.soft, marginTop: 1 }}>{nonClothingSuggested.some((i) => i.occasions) ? "Items for your plans, documents, tech, toiletries" : "Documents, tech, toiletries, underwear"}</span>
+              <span style={{ display: "block", fontFamily: F.sans, fontSize: 13, color: C.soft, marginTop: 1 }}>{tripEnded ? "Documents, tech, toiletries. Only you see these" : nonClothingSuggested.some((i) => i.occasions) ? "Items for your plans, documents, tech, toiletries" : "Documents, tech, toiletries, underwear"}</span>
             </span>
             <span style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, whiteSpace: "nowrap" }}>{essentialsPacked} of {essentialsTotal}</span>
             <ChevronDown size={18} style={{ flexShrink: 0, transform: showEssentials ? "rotate(180deg)" : "none", transition: "transform 0.18s" }} />
@@ -2754,7 +2948,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
                 </span>
                 {/* Nothing here maps to a closet category, so these go straight
                     to a tagged Amazon search rather than the Feed. */}
-                {shop && !item.packed && (
+                {shop && !item.packed && !tripEnded && (
                   <a className="focus-ring" href={buyLinkFor({ title: shop }).url} target="_blank" rel="sponsored noopener noreferrer" aria-label={`Shop ${label}`} style={ROW_ACTION}>Shop</a>
                 )}
               </div>
@@ -2821,8 +3015,12 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
           occasions={occasions}
           setOccasions={setOccasions}
           plansFor={plansFor}
-          onNext={() => { setShowItinerary(false); if (guided) setShowOwned(true); }}
-          onClose={() => { setShowItinerary(false); setGuided(false); }}
+          past={addingPast ? "only" : tripEnded ? "too" : null}
+          onNext={() => { setShowItinerary(false); if (guided) (addingPast ? setShowTook : setShowOwned)(true); }}
+          onClose={() => {
+            setShowItinerary(false); setGuided(false); setAddingPast(false);
+            if (stops.length === 0) { setStartDate(DEMO_START); setEndDate(DEMO_END); }
+          }}
         />
       )}
 
@@ -2840,6 +3038,22 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
           onBack={guided ? () => { setShowOwned(false); setShowItinerary(true); } : null}
           onDone={() => { setShowOwned(false); setGuided(false); }}
           onClose={() => { setShowOwned(false); setGuided(false); }}
+        />
+      )}
+
+      {showTook && (
+        <TookSheet
+          rows={[...suggested.filter((it) => (it.category || canShareRow(it)) && (wasTaken(it) || visibleSuggested.includes(it)))]}
+          qtyOf={qtyTaken}
+          onQty={changeTaken}
+          garments={garments}
+          takenPieces={packedGarmentIds}
+          onPiece={togglePackGarment}
+          count={takenCount}
+          waiting={forecast.loading}
+          onBack={addingPast ? () => { setShowTook(false); setShowItinerary(true); } : null}
+          onDone={() => { setShowTook(false); setGuided(false); setAddingPast(false); }}
+          onClose={() => { setShowTook(false); setGuided(false); setAddingPast(false); }}
         />
       )}
 
@@ -2891,6 +3105,7 @@ function TripPlannerScreen({ pins, wardrobe, setWardrobe, onSaveTrip, onFindIt, 
           onOff={() => onUnshare(savedTripId)}
           onSignIn={onSignIn}
           onCopyText={() => { setShowShare(false); setShowExport(true); }}
+          onAddTaken={tripEnded ? () => { setShowShare(false); setShowTook(true); } : null}
           onClose={() => setShowShare(false)}
         />
       )}

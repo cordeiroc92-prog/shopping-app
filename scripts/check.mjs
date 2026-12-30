@@ -111,7 +111,7 @@ let patched = source
 // functions and data tables are imported from their own modules below.
 patched += `
 export { MatchCard, ShopTheLook, FeedScreen, ShelfScreen, ClosetScreen, TripPlannerScreen,
-         Gateway, SetNewPassword, GarmentDetail, AddByLink, LinkResult, PackRow, ItemSheet, WeatherStrip, SharedTrip, SharedItem, ShareSheet, SharedLinks, TABS, C };
+         Gateway, SetNewPassword, GarmentDetail, AddByLink, LinkResult, PackRow, ItemSheet, WeatherStrip, SharedTrip, SharedItem, TookSheet, TripSetup, ShareSheet, SharedLinks, TABS, C };
 `;
 
 const { transform } = await import("esbuild");
@@ -508,26 +508,48 @@ check("a deleted photo can't leave a dangling thumbnail", () => {
 
 group("DNU and the export — the artifact r/HerOneBag already makes by hand");
 
-check("the review prompt waits until the trip is over", () => {
+const day = (n) => A.addDays(A.localToday(), n);
+const over = { startDate: day(-9), endDate: day(-2) };
+const ticked = (...ids) => A.STARTER_SUGGESTED.map((r) => (ids.includes(r.id) ? { ...r, packed: true } : r));
+const topPiece = { id: "g1", name: "Sun top", kind: "tank", category: "tops", climate: "warm" };
+
+check("asking what went unused waits until the trip is over", () => {
   // "Did not use" has no answer in the future tense, and asking while someone
   // is still packing is noise.
-  ok(/const tripEnded = endDate \? new Date\(endDate \+ "T00:00:00Z"\) < new Date\(\) : false;/.test(source),
-    "tripEnded is gone — the prompt would show on an unfinished trip");
-  ok(/\{tripEnded && \(/.test(source), "the review banner no longer waits for the trip to end");
+  const ended = plannerWith({ ...over, suggested: ticked("s26"), extras: ["g1"] }, [topPiece]);
+  ok(/Didn(&#x27;|')t use/.test(ended) && /What you took/.test(ended), "a finished trip doesn't ask");
+  ok(!/Didn(&#x27;|')t use/.test(plannerWith({ suggested: ticked("s26") })) && !/Didn(&#x27;|')t use/.test(packRow({})), "it asks while still packing");
+  eq([A.isOver("2027-01-09", "2027-01-10"), A.isOver("2027-01-10", "2027-01-10"), A.isOver("")], [true, false, false], "the last day still counts as the trip");
 });
 
-check("DNU controls only appear in review mode", () => {
-  // Otherwise every row carries a control that's meaningless for 90% of a
-  // trip's life.
-  ok(!/Didn&#x27;t use/.test(packRow({})), "DNU shows while still packing");
-  ok(/Didn&#x27;t use/.test(packRow({}, { reviewing: true })), "DNU is missing from review mode");
+check("a finished trip shows only what was taken", () => {
+  const html = plannerWith({ ...over, suggested: ticked("s26", "s11"), extras: ["g1"] }, [topPiece]);
+  ok(/>Jeans/.test(html) && /Compact umbrella/.test(html) && /Sun top/.test(html), "something taken is missing");
+  ok(!/Warm coat|Knit sweaters|Long-sleeve/.test(html), "it lists things that were only suggested");
+  ok(!/To find|Not packed|Check them|Got these|packed<\/div>/.test(html), "it still talks as if they're about to leave");
+  ok(/Only 3 items are ticked/.test(html) && /Nothing is ticked/.test(plannerWith(over)), "no prompt to complete the list");
+});
+
+check("a past trip can be added, and only a past one", () => {
+  const empty = render(A.TripPlannerScreen, { pins: [], wardrobe: [], setWardrobe() {}, garments: [] });
+  ok(/Add a trip you(&#x27;|')ve already been on/.test(empty), "no way to add one");
+  const base = { guided: true, stops: [{ kind: "leg", id: "1", label: "Rome", country: "Italy", nights: 7 }], total: 7, startDate: day(-14), endDate: day(-7), occasions: [], plansFor: {} };
+  const past = render(A.TripSetup, { ...base, past: "only" });
+  ok(/Where did you go\?/.test(past) && /What did you do there\?/.test(past) && /Came home/.test(past) && /Next: what you took/.test(past));
+  ok(/Where and when\?/.test(render(A.TripSetup, base)) && /Next: what you own/.test(render(A.TripSetup, base)), "planning a new trip changed");
+});
+
+check("a link shared before a trip doesn't claim it was packed", () => {
+  const plan = { month: "2027-01", nights: 7, past: false, title: "Vienna", items: [] };
+  eq([A.plannedTripIsOver(plan, "2027-02-07"), A.plannedTripIsOver(plan, "2027-02-08"), A.plannedTripIsOver({ ...plan, end: "2027-01-13" }, "2027-01-14"), A.plannedTripIsOver({ ...plan, past: true }, "2028-01-01")], [false, true, true, false]);
+  ok(/What I planned to pack/.test(render(A.SharedTrip, { trip: { ...plan, month: "2020-01" } })));
 });
 
 check("DNU covers extras too, not just suggested rows", () => {
   // The Iceland post marked DNU on exactly this kind of item — flip flops, a
   // water bottle — none of which any engine suggested.
-  ok(/toggleDnu\(x\.id\)/.test(source), "extras can't be marked unused");
-  ok(/toggleDnu\(item\.id\)/.test(source), "packing rows can't be marked unused");
+  const html = plannerWith({ ...over, suggested: ticked("s26"), extras: ["g1"], dnu: ["g1"] }, [topPiece]);
+  eq((html.match(/aria-pressed="(true|false)"[^>]*>Didn/g) || []).map((m) => m.includes('"true"')).sort(), [false, true], "rows and extras can both be marked");
 });
 
 check("the export states the facts a packing post needs", () => {
@@ -757,7 +779,7 @@ check("starting a trip enters guided setup, from either place", () => {
   // The first-run button once opened the itinerary with `guided` still false,
   // so the brand-new user — the only person the two-step setup exists for —
   // never saw it. Nothing looked broken.
-  ok(/const startTripAt = \(place\) => \{[^}]*setGuided\(true\); setShowItinerary\(true\);/.test(source), "the empty Trips tab");
+  ok(/const startTripAt = \(place\) => \{[\s\S]{0,420}setGuided\(true\); setShowItinerary\(true\);/.test(source), "the empty Trips tab");
   ok(/<TripStart onPick=\{startTripAt\} \/>/.test(source), "the empty Trips tab no longer starts a trip");
   const html = render(A.TripPlannerScreen, { pins: [], wardrobe: [], setWardrobe() {}, garments: [], startPlace: A.QUICK_PLACES[0] });
   ok(/Step 1 of 2/.test(html) && /Canc\u00fan/.test(html), "a place from the landing page doesn't open step 1");
@@ -918,8 +940,10 @@ check("far-off weather is never called a forecast", () => {
   const html = render(A.WeatherStrip, { forecast: f });
   const over = render(A.WeatherStrip, { past: true, forecast: { ...f, typical: false, days: f.days.map((d) => ({ ...d, typical: false })) } });
   ok(/Rain on 1 day/.test(over) && !/likely|Forecast/.test(over), "a finished trip talks about the future");
-  ok(/Cold days, freezing nights/.test(html) && /Based on last year/.test(html) && /Try again/.test(html), "the summary is missing");
+  ok(/Cold days, freezing nights/.test(html) && /Based on past weather/.test(html) && /Try again/.test(html), "the summary is missing");
   ok(!/>Forecast</.test(html) && !/Day by day/.test(html), "last year's days are drawn as if they were a forecast");
+  const long = render(A.WeatherStrip, { past: true, forecast: f });
+  ok(/Usual weather then/.test(long) && /too long ago/.test(long) && !/weather you had/.test(long), "usual weather passed off as the weather they had");
   // Everything about a day has to be readable without tapping it.
   const soon = render(A.WeatherStrip, { forecast: { days: [{ city: "Vienna", date: "2027-01-06", hi: 17, lo: 9, icon: "sun" }, { city: "Vienna", date: "2027-01-07", hi: 14, lo: 8, icon: "rain" }], loading: false, failed: [], unplaced: [] } });
   ok(/Mild days, cool nights/.test(soon) && /Up to 17° by day and down to 8° at night\. Rain likely on 1 day\./.test(soon), "the forecast isn't summed up");
@@ -990,6 +1014,21 @@ check("a shared trip shows the list and what went unused", () => {
   eq((open.match(/<button/g) || []).length, A.shareCopy(shareable).items.length, "every item should open");
   ok(!/unused/.test(JSON.stringify(A.shareCopy({ ...shareable, ended: false }))), "marked unused before the trip is over");
   render(A.SharedTrip, { trip: { title: "Bare", items: [] } });
+});
+check("what you took can be added, counted and taken off", () => {
+  const jeans = rowOf("s26"), jacket = A.takenRow(A.GARMENT_TYPES.find((t) => t.kind === "denim-jacket"));
+  let rows = A.setTaken(A.setTaken(A.STARTER_SUGGESTED, jeans, 3), jacket, 1);
+  const at = (id) => rows.find((r) => r.id === id);
+  eq([A.takenQty(at("s26"), 2), at("took-denim-jacket").label, A.wasTaken(at("s1"))], [3, "Denim jacket", false]);
+  eq(A.mergeRows(JSON.parse(JSON.stringify(rows)), A.STARTER_SUGGESTED, true).filter(A.wasTaken).map((r) => [r.id, r.tookQty]), [["s26", 3], ["took-denim-jacket", 1]], "lost on refresh");
+  const share = (list) => A.shareCopy({ ...shareable, extras: [], dnu: [], rows: list.map((item) => ({ item, qty: 1, group: "Clothes" })) }).items.map((i) => i.label);
+  eq(share(rows), ["Jeans", "Denim jacket"], "a shared finished trip must hold only what was taken");
+  eq(share([{ id: "took-secret", label: SECRET, packed: true }, { ...at("took-denim-jacket"), label: SECRET }]), ["Denim jacket"], "someone's own words were shared");
+  rows = A.setTaken(A.setTaken(rows, jeans, 0), jacket, 0);
+  eq([rows.filter(A.wasTaken).length, rows.length], [0, A.STARTER_SUGGESTED.length]);
+  eq([A.takenQty({ packed: true }, 4), A.takenQty({ pieces: ["a", "b"] }, 4), A.takenQty({ packed: true, tookQty: 1, pieces: ["a", "b"] }, 4)], [4, 2, 2]);
+  const sheet = render(A.TookSheet, { rows: [jeans], qtyOf: () => 2, onQty() {}, garments: [topPiece], takenPieces: new Set(["g1"]), onPiece() {}, count: 2, onDone() {}, onClose() {} });
+  ok(/What did you take\?/.test(sheet) && /type="search"/.test(sheet) && /aria-label="One more: Jeans"/.test(sheet) && /aria-pressed="true" aria-label="Sun top"/.test(sheet));
 });
 check("Find similar shows the right type of thing, or only a search", () => {
   const feed = ["Raffia Crossbody Bag", "Crossbody Phone Pouch", "Laptop Briefcase & Backpack", "Clutch Wallet"].map((title, i) => ({ id: `p${i}`, title, category: "bags", store: "Shop", price: 65, sourceUrl: `https://awin.test/${i}` }));

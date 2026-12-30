@@ -242,7 +242,7 @@ export function conditionsFrom({ days, typical }) {
 // A saved trip keeps only what the person did to each row; everything else
 // comes from today's list, so a trip saved earlier gains rows added since. A
 // trip that's over doesn't: it's a record of what they took.
-const ROW_CHOICES = ["packed", "pieces", "haveQty", "out"];
+const ROW_CHOICES = ["packed", "pieces", "haveQty", "out", "tookQty"];
 export function mergeRows(saved, current, isOver = false) {
   if (!Array.isArray(saved)) return current;
   const mine = new Map(saved.map((r) => [r.id, r]));
@@ -326,4 +326,22 @@ function weatherAndOccasions(item, conditions, legs, tripDays, occasions) {
 
   const fewer = item.fewerIfWarm && (conditions.avgHi ?? maxHi) >= 22;
   return { show: true, qty: fewer ? item.qtyMin : qty, reason: fewer ? "for cooler evenings" : reason };
+}
+
+/* WHAT YOU TOOK
+   Once a trip is over the list is a record, not advice, so only rows someone
+   ticked or chose pieces for count. A type FLY never suggested becomes a row of
+   its own, with an id that starts "took-". */
+export const wasTaken = (row) => !!row.packed || (row.pieces || []).length > 0;
+export const takenRow = (type) => ({ id: `took-${type.kind}`, label: type.label, kind: type.kind, category: type.category, climate: type.climate });
+// `need` is what FLY suggested: the best guess for a row ticked while packing.
+export const takenQty = (row, need = 1) => Math.max(1, (row.pieces || []).length, row.tookQty ?? (row.packed ? need : 0));
+// Says how many of a row were taken. None takes it off.
+export function setTaken(rows, row, qty) {
+  if (qty < 1) {
+    return rows.filter((r) => r.id !== row.id || !r.id.startsWith("took-"))
+      .map((r) => (r.id === row.id ? { ...r, packed: false, pieces: undefined, tookQty: undefined } : r));
+  }
+  const taken = { packed: true, tookQty: qty, out: undefined };
+  return rows.some((r) => r.id === row.id) ? rows.map((r) => (r.id === row.id ? { ...r, ...taken } : r)) : [...rows, { ...row, ...taken }];
 }

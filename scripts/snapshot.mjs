@@ -136,6 +136,7 @@ const savedTrips = [{
 const snapshots = [
   ["TripPlannerScreen",           A.TripPlannerScreen, { pins: [], wardrobe: [], setWardrobe: noop, garments: [] }],
   ["TripPlannerScreen-saved",     A.TripPlannerScreen, { pins: liked, wardrobe, setWardrobe: noop, garments }, { fly_trip_v1: JSON.stringify({ v: 1, ...trip }) }],
+  ["TripPlannerScreen-upcoming", A.TripPlannerScreen, { pins: liked, wardrobe, setWardrobe: noop, garments }, { fly_trip_v1: JSON.stringify({ v: 1, ...trip, startDate: "2099-09-01", endDate: "2099-09-12" }) }],
   ["FeedScreen",                  A.FeedScreen,        { liked: [], setLiked: noop }],
   ["FeedScreen-liked",            A.FeedScreen,        { liked, setLiked: noop, savedTrips, focusKind: "tank" }],
   ["ClosetScreen",                A.ClosetScreen,      { garments: [], onAdd: noop, onUpdate: noop, onRemove: noop }],
