@@ -1162,12 +1162,42 @@ check("choosing a type sets what packing needs, and skipping it is fine", () => 
   eq(saved.map((g) => [g.kind, g.category, g.climate]), [[null, null, null], ["sandals", "shoes", "warm"]]);
 });
 check("item types can be found by everyday words", () => {
-  const first = (q) => A.searchTypes(q)[0]?.kind;
-  eq(["t-shirt", "tee", "Dresses", "maxi", "heels", "raincoat", "purse", "bathing suit", "hoodie"].map(first),
-    ["tank", "tank", "sundress", "maxi-dress", "heeled-sandals", "rain-jacket", "crossbody", "bikini", "sweater"]);
-  eq(A.searchTypes("").length, A.WARDROBE_ARCHETYPES.length, "an empty search lists everything");
+  const kinds = (q) => A.searchTypes(q).map((t) => t.kind);
+  const first = (q) => kinds(q)[0];
+  eq(["t-shirt", "tee", "maxi", "raincoat", "bathing suit", "hoodie", "boots", "leggings", "parka"].map(first),
+    ["t-shirt", "t-shirt", "maxi-dress", "rain-jacket", "bikini", "hoodie", "ankle-boots", "leggings", "parka"]);
+  const pants = kinds("pants");
+  for (const k of ["wide-leg-pants", "jeans", "trousers", "linen-pants", "leggings", "joggers", "casual-pants"]) ok(pants.includes(k), `"pants" misses ${k}`);
+  ok(kinds("dress pants").includes("trousers") && kinds("purse").includes("crossbody"));
+  eq(A.searchTypes("top").at(-1).kind, "other-tops", "Other comes last");
+  eq(A.searchTypes("").length, A.GARMENT_TYPES.length, "an empty search lists everything");
   eq(A.searchTypes("toaster"), []);
-  eq(Object.keys(A.TYPE_WORDS).filter((k) => !A.WARDROBE_ARCHETYPES.some((a) => a.kind === k)), [], "words for a type that doesn't exist");
+  return `${A.GARMENT_TYPES.length} types, ${pants.length} for "pants"`;
+});
+check("the type list is sound", () => {
+  const kinds = A.GARMENT_TYPES.map((t) => t.kind);
+  eq(new Set(kinds).size, kinds.length, "a kind is listed twice");
+  eq(A.WARDROBE_ARCHETYPES.filter((a) => !kinds.includes(a.kind)), [], "a quick-count type is missing");
+  ok(A.GARMENT_TYPES.every((t) => t.label && t.climate && typeof t.words === "string" && A.CLOSET_CATEGORY_ORDER.includes(t.category)), "a type is missing a field");
+  const rows = new Set(A.STARTER_SUGGESTED.map((r) => r.kind).filter(Boolean));
+  eq(A.GARMENT_TYPES.filter((t) => t.fills && !rows.has(t.fills)).map((t) => t.kind), [], "fills a row that doesn't exist");
+  eq(A.GARMENT_TYPES.filter((t) => t.fills && rows.has(t.kind)).map((t) => t.kind), [], "would be counted in two rows");
+});
+check("a photographed piece counts toward the row it really covers", () => {
+  const piece = (kind) => { const t = A.GARMENT_TYPES.find((x) => x.kind === kind); return { id: kind, kind, category: t.category, climate: t.climate }; };
+  const owns = (row, kind) => A.ownedCountFor(rowOf(row), [], [piece(kind)]);
+  for (const t of A.GARMENT_TYPES.filter((x) => x.fills)) {
+    for (const row of A.STARTER_SUGGESTED.filter((r) => r.kind === t.fills)) eq(A.ownedCountFor(row, [], [piece(t.kind)]), 1, `${t.label} for ${row.label}`);
+  }
+  eq([owns("s15", "one-piece"), owns("o-dress", "jumpsuit"), owns("s20", "backpack")], [1, 1, 1]);
+  eq([owns("s15", "rash-guard"), owns("s19", "ankle-boots"), owns("s1", "other-tops")], [0, 0, 0], "not the same thing");
+});
+check("a related photo never lowers a number someone gave", () => {
+  const four = [{ ...tankArch, qty: 4 }], tee = { id: "g", kind: "t-shirt", category: "tops", climate: "any" };
+  eq(A.ownedCountFor(rowOf("s1"), four, [tee]), 4);
+  eq(askAbout([["s1", 4]], four, [tee])[0].status, "yes");
+  eq(askAbout([["s1", 4]], [], [tee])[0].status, "ask", "one T-shirt doesn't answer for four tops");
+  eq(A.ownedCountFor(rowOf("s1"), four, [tee, { ...tee, kind: "tank" }]), 2, "real tanks still win");
 });
 check("names come from the words in a link, never its ids", () => {
   const n = (path) => A.nameFromLink("https://shop.example" + path);

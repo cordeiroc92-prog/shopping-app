@@ -1,6 +1,6 @@
 import { CLOSET_COLORS } from "../data/catalog.js";
 import { withoutAmazonTag } from "./affiliate.js";
-import { WARDROBE_ARCHETYPES, TYPE_WORDS } from "../data/packing-rows.js";
+import { WARDROBE_ARCHETYPES, GARMENT_TYPES, OTHER_TYPES } from "../data/packing-rows.js";
 
 // A closet piece is an archetype ("Jeans") by default, but it can optionally be
 // linked to a real product so the closet shows an actual photo and a buy link
@@ -58,6 +58,13 @@ export function pieceSuits(piece, climate) {
   return climate === "any" || piece.climate === "any" || piece.climate === climate;
 }
 
+// The packing row a photographed piece also covers (see GARMENT_TYPES). Quick
+// counts are left out: they answer one specific question, and a number someone
+// gave for bikinis shouldn't change because of a number they gave for something
+// else.
+const FILLS = new Map(GARMENT_TYPES.filter((t) => t.fills).map((t) => [t.kind, t.fills]));
+const fillsRow = (piece, item) => piece.qty == null && !!item.kind && FILLS.get(piece.kind) === item.kind;
+
 export function closetMatchesFor(item, wardrobe) {
   if (!item.category) return [];
   const climate = requiredClimateFor(item);
@@ -65,6 +72,7 @@ export function closetMatchesFor(item, wardrobe) {
   // doesn't get counted as owning sunglasses just because both are "accessories".
   // Fall back to category only when kind data is missing.
   return wardrobe.filter((w) => {
+    if (fillsRow(w, item)) return true;
     if (!pieceSuits(w, climate)) return false;
     if (item.kind && w.kind) return w.kind === item.kind;
     return w.category === item.category;
@@ -77,17 +85,14 @@ export function closetMatchesFor(item, wardrobe) {
 // during trip setup would otherwise be told they own six — so a kind that has
 // real garments ignores the archetype estimate for that kind. Photographs are
 // the better evidence.
+//
+// A related piece is weaker evidence: one photographed T-shirt doesn't disprove
+// "I have 4 tops". So with only related pieces, the larger number stands.
 export function ownedCountFor(item, wardrobe, garments = []) {
-  const climate = requiredClimateFor(item);
-  const matchesItem = (x) => {
-    if (!pieceSuits(x, climate)) return false;
-    if (item.kind && x.kind) return x.kind === item.kind;
-    return x.category === item.category;
-  };
   if (!item.category) return 0;
-  const realPieces = garments.filter(matchesItem).length;
-  if (realPieces > 0) return realPieces;
-  return closetMatchesFor(item, wardrobe).reduce((n, w) => n + (w.qty || 0), 0);
+  const pieces = closetMatchesFor(item, garments);
+  if (pieces.some((p) => !fillsRow(p, item))) return pieces.length;
+  return Math.max(pieces.length, closetMatchesFor(item, wardrobe).reduce((n, w) => n + (w.qty || 0), 0));
 }
 
 // The closet type a packing row is answered with.
@@ -121,10 +126,12 @@ export function ownedQuestions(rows, wardrobe, garments = [], exact = {}) {
     else byType.set(type.id, { type, item, label: item.label, need, also: [] });
   }
   return [...byType.values()].map((q) => {
-    const fromPhotos = ownedCountFor(q.item, [], garments);
+    const pieces = closetMatchesFor(q.item, garments);
+    // Only pieces of this very type settle it; see ownedCountFor.
+    const fromPhotos = pieces.some((p) => !fillsRow(p, q.item)) ? pieces.length : 0;
     const have = (wardrobe.find((w) => w.id === q.type.id) || {}).qty || 0;
     const status = fromPhotos > 0 ? "photos"
-      : have >= q.need ? "yes"
+      : Math.max(have, pieces.length) >= q.need ? "yes"
       : exact[q.type.id] === have ? "short"
       : have > 0 ? "more" : "ask";
     return { ...q, have, fromPhotos, status };
@@ -133,13 +140,13 @@ export function ownedQuestions(rows, wardrobe, garments = [], exact = {}) {
 
 const plainWords = (text) => text.toLowerCase().split(/[\s/]+/).flatMap((w) => [w.replace(/[^a-z0-9]/g, ""), ...w.split("-")]).filter(Boolean);
 
-// Closet types matching what someone typed, best first: a match on the type's
-// own name beats a match on its category or another word for it.
+// Garment types matching what someone typed, best first: a match on the type's
+// own name beats a match on its category or another word for it, and "Other …"
+// always comes last.
 export function searchTypes(query) {
   const asked = query.toLowerCase().split(/[\s/]+/).map((w) => w.replace(/[^a-z0-9]/g, "")).filter(Boolean);
-  if (asked.length === 0) return WARDROBE_ARCHETYPES;
-  const hits = (words) => asked.every((q) => words.some((w) => w.startsWith(q) || (q.length > 3 && q.endsWith("s") && w.startsWith(q.slice(0, -1)))));
-  const byName = WARDROBE_ARCHETYPES.filter((t) => hits(plainWords(t.label)));
-  const byOther = WARDROBE_ARCHETYPES.filter((t) => !byName.includes(t) && hits(plainWords(`${t.label} ${t.category} ${TYPE_WORDS[t.kind] || ""}`)));
-  return [...byName, ...byOther];
+  if (asked.length === 0) return GARMENT_TYPES;
+  const hits = (text) => { const words = plainWords(text); return asked.every((q) => words.some((w) => w.startsWith(q) || (q.length > 3 && q.endsWith("s") && w.startsWith(q.slice(0, -1))))); };
+  const rank = (t) => (!hits(`${t.label} ${t.category} ${t.words}`) ? 0 : OTHER_TYPES.includes(t) ? 1 : hits(t.label) ? 3 : 2);
+  return GARMENT_TYPES.map((t) => [rank(t), t]).filter(([r]) => r > 0).sort((a, b) => b[0] - a[0]).map(([, t]) => t);
 }

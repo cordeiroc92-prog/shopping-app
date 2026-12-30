@@ -263,19 +263,109 @@ export const QUICK_PLACES = [
   { name: "Funchal", country: "Portugal", countryCode: "pt", lat: 32.6496497, lon: -16.9086783, label: "Funchal, Portugal", coastal: true },
 ];
 
-// Other words people use for each closet type, so searching "tee" or "heels"
-// finds something. Only words the type really covers: a wrong match would tell
-// a trip that someone owns a thing they don't.
-export const TYPE_WORDS = {
-  tank: "t-shirt tshirt tee shirt top camisole", blouse: "shirt button-up linen top", "crochet-top": "knit",
-  sweater: "jumper pullover hoodie sweatshirt turtleneck", cardigan: "sweater knit",
-  sundress: "summer mini midi dress", "maxi-dress": "long", "slip-dress": "satin silk midi",
-  "cocktail-dress": "party evening mini", gown: "evening dress black tie", romper: "one-piece", jumpsuit: "one-piece",
-  coord: "two-piece outfit", bikini: "swimsuit bathing suit", "one-piece": "bathing suit", coverup: "sarong pareo",
-  kaftan: "caftan cover-up", "wide-leg-pants": "pants linen palazzo", shorts: "denim linen", jeans: "denim pants trousers",
-  skirt: "mini midi maxi", blazer: "jacket", "denim-jacket": "jean", coat: "jacket winter wool puffer parka",
-  "rain-jacket": "raincoat waterproof windbreaker", sandals: "flip-flops slides", espadrilles: "heels",
-  "heeled-sandals": "heels", sneakers: "trainers running walking", "straw-tote": "beach basket",
-  crossbody: "purse handbag shoulder day", clutch: "purse", sunglasses: "shades", "sun-hat": "cap bucket straw",
-  scarf: "shawl wrap pashmina", earrings: "jewelry jewellery hoops",
+/* Everything a single garment can be. WARDROBE_ARCHETYPES stays short on
+   purpose: it's the quick-count deck, and every card there is a question. This
+   is a searchable list, so it can be as long as a real wardrobe.
+
+   `fills` is the packing row (by kind) that a piece also answers: a one-piece
+   is swimwear, a backpack is a day bag. One row at most, so a piece is never
+   counted twice. Leave it out unless the piece really does that job; types
+   without one are still kept and sorted, they just don't cover a row. */
+const EXTRA_TYPES = [
+  { label: "T-shirt", kind: "t-shirt", category: "tops", climate: "any", fills: "tank", words: "tee tshirt shirt" },
+  { label: "Crop top", kind: "crop-top", category: "tops", climate: "warm", fills: "tank", words: "cropped" },
+  { label: "Button-up shirt", kind: "button-up", category: "tops", climate: "any", fills: "blouse", words: "button-down oxford linen" },
+  { label: "Polo shirt", kind: "polo", category: "tops", climate: "any", fills: "tank", words: "" },
+  { label: "Long-sleeve top", kind: "long-sleeve", category: "tops", climate: "any", words: "shirt longsleeve tee base layer thermal" },
+  { label: "Bodysuit", kind: "bodysuit", category: "tops", climate: "any", fills: "tank", words: "" },
+  { label: "Workout top", kind: "workout-top", category: "tops", climate: "any", words: "gym sports activewear athletic running yoga" },
+  { label: "Sports bra", kind: "sports-bra", category: "tops", climate: "any", words: "gym activewear athletic bralette workout yoga" },
+  { label: "Hoodie / sweatshirt", kind: "hoodie", category: "knitwear", climate: "cool", fills: "sweater", words: "sweater crewneck pullover" },
+  { label: "Turtleneck", kind: "turtleneck", category: "knitwear", climate: "cool", fills: "sweater", words: "sweater roll polo neck" },
+  { label: "Fleece", kind: "fleece", category: "outerwear", climate: "cool", fills: "cardigan", words: "jacket sweater zip" },
+
+  { label: "Smart trousers", kind: "trousers", category: "bottoms", climate: "any", fills: "wide-leg-pants", words: "dress pants slacks suit work tailored" },
+  { label: "Linen pants", kind: "linen-pants", category: "bottoms", climate: "warm", fills: "wide-leg-pants", words: "trousers" },
+  { label: "Chinos / khakis", kind: "chinos", category: "bottoms", climate: "any", fills: "wide-leg-pants", words: "pants trousers" },
+  { label: "Casual pants", kind: "casual-pants", category: "bottoms", climate: "any", words: "trousers pull-on" },
+  { label: "Cargo pants", kind: "cargo-pants", category: "bottoms", climate: "any", words: "trousers utility" },
+  { label: "Cropped pants / capris", kind: "capris", category: "bottoms", climate: "warm", words: "trousers culottes" },
+  { label: "Leggings", kind: "leggings", category: "bottoms", climate: "any", words: "pants tights yoga gym workout activewear" },
+  { label: "Joggers / sweatpants", kind: "joggers", category: "bottoms", climate: "any", words: "pants track lounge sweats" },
+  { label: "Hiking pants", kind: "hiking-pants", category: "bottoms", climate: "any", words: "trousers outdoor trekking" },
+  { label: "Leather pants", kind: "leather-pants", category: "bottoms", climate: "any", words: "trousers faux" },
+  { label: "Bike shorts", kind: "bike-shorts", category: "bottoms", climate: "any", words: "gym workout activewear cycling" },
+  { label: "Overalls", kind: "overalls", category: "bottoms", climate: "any", words: "dungarees denim pants" },
+
+  { label: "Mini dress", kind: "mini-dress", category: "dresses", climate: "warm", fills: "sundress", words: "short" },
+  { label: "Midi dress", kind: "midi-dress", category: "dresses", climate: "warm", fills: "sundress", words: "" },
+  { label: "Shirt dress", kind: "shirt-dress", category: "dresses", climate: "any", fills: "sundress", words: "button-up" },
+  { label: "Wrap dress", kind: "wrap-dress", category: "dresses", climate: "any", fills: "slip-dress", words: "" },
+  { label: "Sweater dress", kind: "sweater-dress", category: "dresses", climate: "cool", words: "knit winter" },
+
+  { label: "Sarong", kind: "sarong", category: "swimwear", climate: "water", fills: "coverup", words: "pareo wrap beach cover-up" },
+  { label: "Rash guard", kind: "rash-guard", category: "swimwear", climate: "water", words: "surf swim top" },
+  { label: "Swim shorts", kind: "swim-shorts", category: "swimwear", climate: "water", words: "board boardshorts" },
+
+  { label: "Leather jacket", kind: "leather-jacket", category: "outerwear", climate: "any", fills: "cardigan", words: "biker moto faux" },
+  { label: "Light jacket / bomber", kind: "light-jacket", category: "outerwear", climate: "any", fills: "cardigan", words: "shacket utility" },
+  { label: "Puffer jacket", kind: "puffer", category: "outerwear", climate: "cool", fills: "coat", words: "down coat winter" },
+  { label: "Winter coat / parka", kind: "parka", category: "outerwear", climate: "cool", fills: "coat", words: "jacket wool warm" },
+  { label: "Vest / gilet", kind: "vest", category: "outerwear", climate: "cool", words: "puffer sleeveless waistcoat" },
+
+  { label: "Flip-flops / slides", kind: "flip-flops", category: "shoes", climate: "warm", fills: "sandals", words: "sandals thongs" },
+  { label: "Water shoes", kind: "water-shoes", category: "shoes", climate: "warm", fills: "sandals", words: "aqua swim" },
+  { label: "Heels / pumps", kind: "heels", category: "shoes", climate: "any", fills: "heeled-sandals", words: "stilettos" },
+  { label: "Ballet flats", kind: "flats", category: "shoes", climate: "any", words: "ballerina mary janes" },
+  { label: "Loafers", kind: "loafers", category: "shoes", climate: "any", words: "oxfords flats moccasins" },
+  { label: "Mules / clogs", kind: "mules", category: "shoes", climate: "any", words: "slip-on" },
+  { label: "Ankle boots", kind: "ankle-boots", category: "shoes", climate: "any", words: "booties chelsea" },
+  { label: "Tall boots", kind: "tall-boots", category: "shoes", climate: "cool", words: "knee high" },
+  { label: "Hiking boots", kind: "hiking-boots", category: "shoes", climate: "any", fills: "sneakers", words: "walking trail" },
+  { label: "Winter / snow boots", kind: "snow-boots", category: "shoes", climate: "cool", words: "" },
+  { label: "Rain boots", kind: "rain-boots", category: "shoes", climate: "rain", words: "wellies wellington rubber" },
+
+  { label: "Backpack", kind: "backpack", category: "bags", climate: "any", fills: "crossbody", words: "rucksack day bag" },
+  { label: "Tote bag", kind: "tote", category: "bags", climate: "any", fills: "crossbody", words: "canvas shopper" },
+  { label: "Shoulder bag / handbag", kind: "shoulder-bag", category: "bags", climate: "any", fills: "crossbody", words: "purse satchel" },
+  { label: "Belt bag / fanny pack", kind: "belt-bag", category: "bags", climate: "any", fills: "crossbody", words: "bum waist" },
+  { label: "Weekender / duffel", kind: "weekender", category: "bags", climate: "any", words: "overnight carry-on travel" },
+
+  { label: "Baseball cap", kind: "cap", category: "accessories", climate: "any", fills: "sun-hat", words: "hat" },
+  { label: "Beanie", kind: "beanie", category: "accessories", climate: "cool", words: "hat toque winter" },
+  { label: "Gloves", kind: "gloves", category: "accessories", climate: "cool", words: "mittens winter" },
+  { label: "Belt", kind: "belt", category: "accessories", climate: "any", words: "" },
+  { label: "Necklace", kind: "necklace", category: "accessories", climate: "any", words: "jewelry jewellery pendant chain" },
+  { label: "Bracelet", kind: "bracelet", category: "accessories", climate: "any", words: "jewelry jewellery bangle" },
+  { label: "Watch", kind: "watch", category: "accessories", climate: "any", words: "" },
+  { label: "Tights", kind: "tights", category: "accessories", climate: "cool", words: "hosiery stockings" },
+  { label: "Hair accessory", kind: "hair-accessory", category: "accessories", climate: "any", words: "headband clip scrunchie" },
+];
+
+// The same two facts for the types in WARDROBE_ARCHETYPES. Search words only
+// cover what the type really is.
+const ARCHETYPE_EXTRAS = {
+  tank: { words: "top camisole sleeveless" }, blouse: { words: "shirt linen" }, "crochet-top": { fills: "tank", words: "knit" },
+  sweater: { words: "jumper pullover" }, cardigan: { words: "sweater knit" }, sundress: { words: "summer dress" },
+  "maxi-dress": { words: "long" }, "slip-dress": { words: "satin silk midi" }, "cocktail-dress": { words: "party evening mini" },
+  gown: { words: "evening dress black tie" }, romper: { words: "one-piece" }, jumpsuit: { fills: "slip-dress", words: "one-piece" },
+  coord: { words: "two-piece outfit" }, bikini: { words: "swimsuit bathing suit" }, "one-piece": { fills: "bikini", words: "bathing suit" },
+  coverup: { words: "" }, kaftan: { fills: "coverup", words: "caftan cover-up" }, "wide-leg-pants": { words: "pants palazzo" },
+  shorts: { words: "denim linen" }, jeans: { words: "denim pants trousers" }, skirt: { words: "mini midi maxi" },
+  blazer: { words: "jacket suit" }, "denim-jacket": { fills: "cardigan", words: "jean" }, coat: { words: "jacket wool" },
+  "rain-jacket": { words: "raincoat waterproof windbreaker" }, sandals: { words: "strappy" }, espadrilles: { fills: "sandals", words: "heels" },
+  "heeled-sandals": { words: "heels" }, sneakers: { words: "trainers running walking" }, "straw-tote": { fills: "crossbody", words: "beach basket" },
+  crossbody: { words: "purse handbag day" }, clutch: { words: "purse" }, sunglasses: { words: "shades" }, "sun-hat": { words: "bucket straw" },
+  scarf: { words: "shawl wrap pashmina" }, earrings: { words: "jewelry jewellery hoops" },
 };
+
+// The way out when nothing fits. Sorted into the right part of the closet, but
+// covering no row, because FLY can't know what it is.
+const OTHER_LABELS = { tops: "Other top", knitwear: "Other knitwear", outerwear: "Other jacket or layer", bottoms: "Other bottoms", dresses: "Other dress or one-piece outfit", shoes: "Other shoes", swimwear: "Other swimwear", accessories: "Other accessory", bags: "Other bag" };
+export const OTHER_TYPES = CLOSET_CATEGORY_ORDER.map((category) => ({ id: `t-other-${category}`, label: OTHER_LABELS[category], kind: `other-${category}`, category, climate: "any", words: "" }));
+
+export const GARMENT_TYPES = CLOSET_CATEGORY_ORDER.flatMap((category) => [
+  ...WARDROBE_ARCHETYPES.map((t) => ({ ...t, ...ARCHETYPE_EXTRAS[t.kind] })),
+  ...EXTRA_TYPES.map((t) => ({ id: `t-${t.kind}`, ...t })),
+  ...OTHER_TYPES,
+].filter((t) => t.category === category));

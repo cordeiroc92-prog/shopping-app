@@ -6,7 +6,7 @@ import { fetchTrips, upsertTrip, deleteTrip, adoptLocalTrips } from "./lib/trips
 import { fetchLiked, addLiked, removeLiked, adoptLocalLiked, fetchTaste, pushTaste } from "./lib/taste.js";
 import { newGarmentId, fetchGarments, addGarments, updateGarment, deleteGarment, adoptLocalGarments } from "./lib/garments.js";
 import { CATALOG, CLOSET_COLORS } from "./data/catalog.js";
-import { OCCASIONS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, QUICK_PLACES } from "./data/packing-rows.js";
+import { OCCASIONS, STARTER_SUGGESTED, ESSENTIAL_GROUP_META, STARTER_OTHER, WARDROBE_ARCHETYPES, CLOSET_CATEGORY_ORDER, GARMENT_TYPES, OTHER_TYPES, QUICK_PLACES } from "./data/packing-rows.js";
 import { buyLinkFor, hasRealPrice, formatPrice, siteFromUrl } from "./engine/affiliate.js";
 import { occasionSummary, planStops, fitNights, moveNight, applyNights, addPlace, removeStop, adapterEssentialFor, essentialShows, recommendFor } from "./engine/packing.js";
 import { productRefFrom, pieceColor, closetMatchesFor, ownedCountFor, archetypeFor, ownedQuestions, searchTypes, garmentFromLink } from "./engine/wardrobe.js";
@@ -3327,7 +3327,7 @@ function PhotoPicker({ empty, onPhoto, onBusy }) {
 // Picking one type sets everything the packing engine needs, without asking
 // three questions. No type picked leaves the garment as it was.
 function withType(garment, kind) {
-  const type = WARDROBE_ARCHETYPES.find((a) => a.kind === kind);
+  const type = GARMENT_TYPES.find((a) => a.kind === kind);
   return {
     ...garment,
     kind: kind || null,
@@ -3345,14 +3345,15 @@ function TypePicker({ kind, onPick }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [at, setAt] = useState(0);
-  const chosen = WARDROBE_ARCHETYPES.find((a) => a.kind === kind) || null;
-  const found = searchTypes(text);
+  const chosen = GARMENT_TYPES.find((a) => a.kind === kind) || null;
+  const matches = searchTypes(text);
+  const found = matches.length > 0 ? matches : OTHER_TYPES; // never a dead end
   const grouped = !text.trim();
 
   const show = () => {
     if (open) return;
     setText("");
-    setAt(Math.max(0, WARDROBE_ARCHETYPES.indexOf(chosen)));
+    setAt(Math.max(0, GARMENT_TYPES.indexOf(chosen)));
     setOpen(true);
   };
   useEffect(() => {
@@ -3409,9 +3410,10 @@ function TypePicker({ kind, onPick }) {
         />
         <ChevronDown size={18} color={C.soft} aria-hidden="true" style={{ position: "absolute", right: 16, top: 17, pointerEvents: "none" }} />
       </div>
-      {open && (found.length === 0 ? (
-        <p role="status" style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, margin: "8px 2px 0" }}>Nothing matches. Try a simpler word, like dress, shoes or bag.</p>
-      ) : (
+      {open && matches.length === 0 && (
+        <p role="status" style={{ fontFamily: F.sans, fontSize: 13, color: C.soft, margin: "8px 2px 0" }}>Nothing matches. Try another word, or choose the closest one here.</p>
+      )}
+      {open && (
         <div id={`${id}-list`} ref={listRef} role="listbox" aria-label="Types of item" style={{ position: "relative", marginTop: 8, maxHeight: 268, overflowY: "auto", border: `1px solid ${C.line}`, borderRadius: 14, background: C.canvas }}>
           {found.map((t, i) => (
             <React.Fragment key={t.id}>
@@ -3426,7 +3428,7 @@ function TypePicker({ kind, onPick }) {
             </React.Fragment>
           ))}
         </div>
-      ))}
+      )}
     </div>
   );
 }
